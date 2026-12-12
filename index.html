@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#002060" />
+  <title>Servicios Adicionales - Policía de La Rioja</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="styles.css" />
+  <!-- Librería para generar PDFs en el navegador -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+</head>
+<body>
+
+  <!-- LOADER GLOBAL -->
+  <div id="global-loader" class="loader-overlay hidden">
+    <div class="spinner"></div>
+    <div id="loader-text">Sincronizando con servidor...</div>
+  </div>
+
+  <!-- CABECERA INSTITUCIONAL -->
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="header-brand">
+        <div class="header-inst">POLICÍA DE LA PROVINCIA DE LA RIOJA</div>
+        <div class="header-sub">Unidad Regional Quinta - Región Llanos Norte</div>
+        <div class="badge-inst">SISTEMA PROVINCIAL DE SERVICIOS ADICIONALES (CLON WEB)</div>
+      </div>
+      <div id="header-actions" class="header-actions hidden">
+        <button class="btn btn-light" onclick="recargarTodo()" title="Actualizar datos">🔄 Actualizar</button>
+        <button class="btn btn-light" onclick="cerrarSesion()" title="Cerrar sesión">🚪 Salir</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="main-container">
+
+    <!-- ==================== VISTA 1: LOGIN ==================== -->
+    <section id="view-login" class="card" style="max-width: 460px; margin: 28px auto;">
+      <div class="card-title">🔐 Acceso al Sistema</div>
+      <div id="alert-mantenimiento-login" class="info-banner hidden" style="background:#fef3c7; border-left-color:#d97706; color:#92400e;">
+        ⚠️ <b>MODO MANTENIMIENTO ACTIVO:</b> Solo el Administrador puede ingresar en este momento.
+      </div>
+      <form id="form-login" onsubmit="procesarLogin(event)">
+        <div class="form-group">
+          <label>Número de D.N.I. (sin puntos)</label>
+          <input type="text" id="login-dni" inputmode="numeric" placeholder="Ej. 30123456" required />
+        </div>
+        <div class="form-group">
+          <label>Contraseña</label>
+          <input type="password" id="login-pass" placeholder="Ingrese su clave" required />
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">Ingresar al Sistema</button>
+      </form>
+      <p id="login-error" style="color:#dc2626; font-weight:600; font-size:0.84rem; margin-top:10px; text-align:center;"></p>
+    </section>
+
+    <!-- ==================== VISTA 2: CAMBIO DE CLAVE OBLIGATORIO ==================== -->
+    <section id="view-cambiar-clave" class="card hidden" style="max-width: 460px; margin: 28px auto;">
+      <div class="card-title">🔑 Actualización Obligatoria de Contraseña</div>
+      <p style="font-size:0.85rem; color:#475569; margin-bottom:12px;">
+        Por seguridad, como ingresaste con tu clave provisoria, debés definir una contraseña personal antes de continuar.
+      </p>
+      <form onsubmit="guardarNuevaClavePersonal(event)">
+        <div class="form-group">
+          <label>Nueva Contraseña Personal (mínimo 4 caracteres)</label>
+          <input type="password" id="new-pass-1" minlength="4" required />
+        </div>
+        <div class="form-group">
+          <label>Confirmar Nueva Contraseña</label>
+          <input type="password" id="new-pass-2" minlength="4" required />
+        </div>
+        <button type="submit" class="btn btn-success btn-block">Guardar Contraseña y Entrar</button>
+      </form>
+    </section>
+
+    <!-- ==================== CONTENEDOR PRINCIPAL LOGUEADO ==================== -->
+    <section id="view-app" class="hidden">
+
+      <!-- BARRA DE USUARIO Y ESTADO -->
+      <div class="user-bar">
+        <div>
+          <span id="user-info-text" style="font-weight:700; color:#002060;"></span>
+          <span id="user-dep-text" style="font-size:0.82rem; color:#64748b; display:block;"></span>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span id="badge-mantenimiento" class="hidden" style="background:#fef3c7; color:#92400e; border:1px solid #f59e0b; padding:3px 8px; border-radius:6px; font-size:0.75rem; font-weight:700;">
+            🛠️ MANTENIMIENTO ACTIVO
+          </span>
+        </div>
+      </div>
+
+      <!-- PESTAÑAS DE NAVEGACIÓN (Se muestran según Rol) -->
+      <nav id="nav-tabs" class="nav-tabs"></nav>
+
+      <!-- ==================== TAB: NUEVO SERVICIO (COLABORADOR) ==================== -->
+      <div id="tab-cargar" class="tab-panel hidden">
+        <div class="card">
+          <div class="card-title">📝 Solicitud de Servicio Adicional</div>
+
+          <div class="grid-3">
+            <div class="form-group">
+              <label>Tipo de Evento *</label>
+              <select id="srv-tipo" onchange="actualizarVistaPrevia()">
+                <option value="Evento Bailable / Recital">Evento Bailable / Recital</option>
+                <option value="Evento Deportivo / Fútbol">Evento Deportivo / Fútbol</option>
+                <option value="Custodia Bancaria / Financiera">Custodia Bancaria / Financiera</option>
+                <option value="Custodia Empresa / Obra">Custodia Empresa / Obra</option>
+                <option value="Festival / Peña / Evento Cultural">Festival / Peña / Evento Cultural</option>
+                <option value="Servicio Ordinario / Otro">Servicio Ordinario / Otro</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Ubicación / Predio *</label>
+              <input type="text" id="srv-predio" list="lista-predios" placeholder="Ej. Club Tiro Federal / Banco Rioja" oninput="actualizarVistaPrevia()" />
+              <datalist id="lista-predios"></datalist>
+            </div>
+            <div class="form-group">
+              <label>Cantidad de Días del Evento</label>
+              <select id="srv-dias" onchange="renderizarDiasHorario()">
+                <option value="1">1 Día</option>
+                <option value="2">2 Días consecutivos</option>
+                <option value="3">3 Días consecutivos</option>
+                <option value="4">4 Días consecutivos</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- FECHAS Y HORARIOS POR DÍA -->
+          <div id="contenedor-dias-horario" style="margin-bottom: 12px;"></div>
+
+          <div id="resumen-horas-banner" class="info-banner">
+            ⏱️ Seleccioná fecha y horario para calcular las horas y modalidad del servicio.
+          </div>
+
+          <!-- ORGANIZADOR Y PAGADOR -->
+          <div class="card" style="background:#f8fafc; padding:12px;">
+            <div style="font-weight:700; color:#002060; margin-bottom:8px;">👤 Datos del Organizador y Responsable de Pago</div>
+            <div class="grid-3">
+              <div class="form-group">
+                <label>DNI Organizador (Autocompleta)</label>
+                <input type="text" id="org-dni" inputmode="numeric" placeholder="Ingresá DNI..." oninput="buscarPersonaPorDni('org')" />
+              </div>
+              <div class="form-group">
+                <label>Apellido y Nombre / Razón Social *</label>
+                <input type="text" id="org-nombre" placeholder="Nombre del organizador" oninput="sincronizarPagador()" />
+              </div>
+              <div class="form-group">
+                <label>CUIL / CUIT Organizador (11 dígitos) *</label>
+                <input type="text" id="org-cuil" inputmode="numeric" maxlength="11" placeholder="Ej. 20301234567" oninput="sincronizarPagador()" />
+              </div>
+            </div>
+
+            <label style="display:flex; align-items:center; gap:8px; cursor:pointer; margin:6px 0;">
+              <input type="checkbox" id="chk-mismo-pagador" checked onchange="togglePagadorDistinto()" style="width:18px; height:18px;" />
+              <span>El organizador es el mismo que efectúa el pago</span>
+            </label>
+
+            <div id="bloque-pagador-distinto" class="grid-3 hidden" style="margin-top:8px;">
+              <div class="form-group">
+                <label>DNI Pagador</label>
+                <input type="text" id="pag-dni" inputmode="numeric" placeholder="Ingresá DNI..." oninput="buscarPersonaPorDni('pag')" />
+              </div>
+              <div class="form-group">
+                <label>Nombre / Razón Social Pagador *</label>
+                <input type="text" id="pag-nombre" placeholder="Nombre del pagador" oninput="actualizarVistaPrevia()" />
+              </div>
+              <div class="form-group">
+                <label>CUIL / CUIT Pagador (11 dígitos) *</label>
+                <input type="text" id="pag-cuil" inputmode="numeric" maxlength="11" placeholder="Ej. 20301234567" oninput="actualizarVistaPrevia()" />
+              </div>
+            </div>
+          </div>
+
+          <!-- DISTRIBUCIÓN DE EFECTIVOS POR MODALIDAD (TRIPLE / DOBLE / SIMPLE) -->
+          <div style="font-weight:700; color:#002060; margin: 12px 0 8px;">👮‍♂️ Distribución de Efectivos por Turno</div>
+
+          <!-- TARJETA TRIPLE -->
+          <div id="card-turno-triple" class="turno-card triple hidden">
+            <div class="turno-header">
+              <span>🔴 SERVICIO TRIPLE (12 HORAS / 3 MÓDULOS)</span>
+              <span>Jornada Completa</span>
+            </div>
+            <div class="turno-body">
+              <div class="turno-desc">Efectivos que cubren las 12 horas completas del evento.</div>
+              <div class="grid-2">
+                <div class="stepper-box">
+                  <span class="stepper-label">Jefes / Oficiales (Triple)</span>
+                  <div class="stepper-controls">
+                    <button type="button" class="btn-step" onclick="cambiarContador('jefe-triple', -1)">−</button>
+                    <input type="number" id="jefe-triple" class="stepper-input" value="0" min="0" oninput="recalcularTodo()" />
+                    <button type="button" class="btn-step" onclick="cambiarContador('jefe-triple', 1)">+</button>
+                  </div>
+                </div>
+                <div class="stepper-box">
+                  <span class="stepper-label">Subalternos (Triple)</span>
+                  <div class="stepper-controls">
+                    <button type="button" class="btn-step" onclick="cambiarContador('sub-triple', -1)">−</button>
+                    <input type="number" id="sub-triple" class="stepper-input" value="0" min="0" oninput="recalcularTodo()" />
+                    <button type="button" class="btn-step" onclick="cambiarContador('sub-triple', 1)">+</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TARJETA DOBLE -->
+          <div id="card-turno-doble" class="turno-card doble hidden">
+            <div class="turno-header">
+              <span>🔵 SERVICIO DOBLE (8 HORAS / 2 MÓDULOS)</span>
+              <span>Turno Extendido</span>
+            </div>
+            <div class="turno-body">
+              <div class="turno-desc">Efectivos asignados en modalidad de 8 horas (2 módulos).</div>
+              <div class="grid-2">
+                <div class="stepper-box">
+                  <span class="stepper-label">Jefes / Oficiales (Doble)</span>
+                  <div class="stepper-controls">
+                    <button type="button" class="btn-step" onclick="cambiarContador('jefe-doble', -1)">−</button>
+                    <input type="number" id="jefe-doble" class="stepper-input" value="0" min="0" oninput="recalcularTodo()" />
+                    <button type="button" class="btn-step" onclick="cambiarContador('jefe-doble', 1)">+</button>
+                  </div>
+                </div>
+                <div class="stepper-box">
+                  <span class="stepper-label">Subalternos (Doble)</span>
+                  <div class="stepper-controls">
+                    <button type="button" class="btn-step" onclick="cambiarContador('sub-doble', -1)">−</button>
+                    <input type="number" id="sub-doble" class="stepper-input" value="0" min="0" oninput="recalcularTodo()" />
+                    <button type="button" class="btn-step" onclick="cambiarContador('sub-doble', 1)">+</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TARJETA SIMPLE -->
+          <div id="card-turno-simple" class="turno-card simple">
+            <div class="turno-header">
+              <span>🟢 SERVICIO SIMPLE (4 HORAS / 1 MÓDULO)</span>
+              <span>Turno Base</span>
+            </div>
+            <div class="turno-body">
+              <div class="turno-desc">Efectivos asignados por turno simple de 4 horas.</div>
+              <div class="grid-2">
+                <div class="stepper-box">
+                  <span class="stepper-label">Jefes / Oficiales (Simple)</span>
+                  <div class="stepper-controls">
+                    <button type="button" class="btn-step" onclick="cambiarContador('jefe-simple', -1)">−</button>
+                    <input type="number" id="jefe-simple" class="stepper-input" value="0" min="0" oninput="recalcularTodo()" />
+                    <button type="button" class="btn-step" onclick="cambiarContador('jefe-simple', 1)">+</button>
+                  </div>
+                </div>
+                <div class="stepper-box">
+                  <span class="stepper-label">Subalternos (Simple)</span>
+                  <div class="stepper-controls">
+                    <button type="button" class="btn-step" onclick="cambiarContador('sub-simple', -1)">−</button>
+                    <input type="number" id="sub-simple" class="stepper-input" value="0" min="0" oninput="recalcularTodo()" />
+                    <button type="button" class="btn-step" onclick="cambiarContador('sub-simple', 1)">+</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- RECURSOS LOGÍSTICOS (MÓVILES Y MOTOS) -->
+          <div class="card" style="background:#f8fafc; padding:12px;">
+            <div style="font-weight:700; color:#002060; margin-bottom:8px;">🚓 Recursos Logísticos (Móviles y Motos)</div>
+            <div class="grid-2">
+              <div class="grid-2">
+                <div class="form-group">
+                  <label>Cant. Móviles (Autos/Camionetas)</label>
+                  <input type="number" id="cant-moviles" value="0" min="0" oninput="recalcularTodo()" />
+                </div>
+                <div class="form-group">
+                  <label>Km estimados x Móvil</label>
+                  <input type="number" id="km-movil" value="0" min="0" oninput="recalcularTodo()" />
+                </div>
+              </div>
+              <div class="grid-2">
+                <div class="form-group">
+                  <label>Cant. Motocicletas</label>
+                  <input type="number" id="cant-motos" value="0" min="0" oninput="recalcularTodo()" />
+                </div>
+                <div class="form-group">
+                  <label>Km estimados x Moto</label>
+                  <input type="number" id="km-motos" value="0" min="0" oninput="recalcularTodo()" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- DOCUMENTACIÓN ADJUNTA Y OBSERVACIONES -->
+          <div class="grid-3">
+            <div class="form-group">
+              <label>📄 Habilitación Municipal (Foto/PDF)</label>
+              <input type="file" id="file-hab" accept="image/*,.pdf" />
+            </div>
+            <div class="form-group">
+              <label>🧾 Comprobante de Pago (Foto/PDF)</label>
+              <input type="file" id="file-comp" accept="image/*,.pdf" />
+            </div>
+            <div class="form-group">
+              <label>📑 Contrato / Nota (Opcional)</label>
+              <input type="file" id="file-cont" accept="image/*,.pdf" />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>Observaciones / Detalles del Servicio</label>
+            <textarea id="srv-obs" rows="2" placeholder="Ej. Cobertura en puerta principal y sector VIP..." oninput="actualizarVistaPrevia()"></textarea>
+          </div>
+
+          <!-- CÁLCULO FINANCIERO EN VIVO -->
+          <div class="monto-box">
+            <div style="font-size:0.8rem; color:#475569; font-weight:600;">LIQUIDACIÓN ESTIMADA DEL SERVICIO</div>
+            <div id="monto-total-display" class="monto-total">$0,00</div>
+            <div id="monto-desglose-display" style="font-size:0.78rem; color:#64748b; margin-top:4px;">
+              Adicionales: $0,00 | Combustible: $0,00 | Canon Recursos: $0,00
+            </div>
+          </div>
+
+          <!-- VISTA PREVIA DEL EXPEDIENTE -->
+          <div id="vista-previa-expediente" class="preview-box"></div>
+
+          <button type="button" class="btn btn-success btn-block" style="padding:14px; font-size:1rem;" onclick="enviarSolicitudServicio()">
+            ✅ Confirmar y Enviar Solicitud
+          </button>
+        </div>
+      </div>
+
+      <!-- ==================== TAB: MIS SERVICIOS (COLABORADOR) ==================== -->
+      <div id="tab-mis-servicios" class="tab-panel hidden">
+        <div class="card">
+          <div class="card-title">
+            <span>📋 Servicios de mi Dependencia</span>
+            <input type="text" id="filtro-mis-servicios" placeholder="🔍 Buscar por ID, evento, organizador..." style="max-width:260px;" oninput="renderizarMisServicios()" />
+          </div>
+          <div id="lista-mis-servicios"></div>
+        </div>
+      </div>
+
+      <!-- ==================== TAB: ENLACES DE ASISTENCIA / QR ==================== -->
+      <div id="tab-enlaces" class="tab-panel hidden">
+        <div class="card">
+          <div class="card-title">📲 Enlaces de Asistencia Digital y WhatsApp</div>
+          <p style="font-size:0.84rem; color:#475569; margin-bottom:12px;">
+            Compartí el enlace oficial con los efectivos asignados al servicio aprobado para que registren su asistencia y firma digital desde su teléfono.
+          </p>
+          <div id="lista-enlaces-aprobados"></div>
+        </div>
+      </div>
+
+      <!-- ==================== TAB: GESTIÓN CENTRAL (ADMIN / OBSERVADOR) ==================== -->
+      <div id="tab-admin" class="tab-panel hidden">
+        <!-- KPIs -->
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-title">Total Servicios</div>
+            <div id="kpi-total" class="kpi-value">0</div>
+          </div>
+          <div class="kpi-card alert">
+            <div class="kpi-title">Pendientes</div>
+            <div id="kpi-pendientes" class="kpi-value">0</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-title">Aprobados</div>
+            <div id="kpi-aprobados" class="kpi-value">0</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-title">Recaudación Aprobada</div>
+            <div id="kpi-recaudacion" class="kpi-value">$0</div>
+          </div>
+        </div>
+
+        <!-- FILTROS DE DEPENDENCIA Y ESTADO -->
+        <div class="card">
+          <div class="card-title">🏛️ Panel de Control y Aprobación Central</div>
+          <div class="grid-3" style="margin-bottom:10px;">
+            <div class="form-group">
+              <label>Filtrar por Dependencia</label>
+              <select id="admin-filtro-dep" onchange="renderizarPanelAdmin()">
+                <option value="TODAS">🌐 Todas las Dependencias (Vista Regional)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Filtrar por Estado</label>
+              <select id="admin-filtro-estado" onchange="renderizarPanelAdmin()">
+                <option value="TODOS">Todos los Estados</option>
+                <option value="Pendiente">🟡 Solo Pendientes</option>
+                <option value="Aprobado">🟢 Solo Aprobados</option>
+                <option value="Rechazado">🔴 Solo Rechazados</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Búsqueda rápida</label>
+              <input type="text" id="admin-filtro-texto" placeholder="ID, organizador, predio..." oninput="renderizarPanelAdmin()" />
+            </div>
+          </div>
+
+          <div id="admin-lista-servicios"></div>
+        </div>
+      </div>
+
+      <!-- ==================== TAB: CONTROL DE ASISTENCIAS ==================== -->
+      <div id="tab-asistencias" class="tab-panel hidden">
+        <div class="card">
+          <div class="card-title">
+            <span>👮‍♂️ Registros de Asistencia Digital</span>
+            <select id="filtro-asistencia-servicio" style="max-width:300px;" onchange="renderizarTablaAsistencias()">
+              <option value="TODOS">Todos los Servicios</option>
+            </select>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>ID Servicio</th>
+                  <th>Jerarquía</th>
+                  <th>Apellido y Nombre</th>
+                  <th>DNI</th>
+                  <th>Modalidad</th>
+                  <th>Fecha / Hora Fichaje</th>
+                  <th>Firma</th>
+                </tr>
+              </thead>
+              <tbody id="tbody-asistencias"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== TAB: CONFIGURACIÓN Y USUARIOS (SOLO ADMIN) ==================== -->
+      <div id="tab-config" class="tab-panel hidden">
+        <div class="grid-2">
+          <!-- MODO MANTENIMIENTO Y TARIFAS -->
+          <div class="card">
+            <div class="card-title">⚙️ Configuración del Sistema y Tarifas</div>
+            <div style="background:#f8fafc; padding:12px; border-radius:8px; border:1px solid #e2e8f0; margin-bottom:14px;">
+              <div style="font-weight:700; margin-bottom:6px;">🛠️ Modo Mantenimiento</div>
+              <p style="font-size:0.8rem; color:#64748b; margin-bottom:8px;">
+                Permanece activo incluso si cerrás sesión hasta que lo desactives manualmente.
+              </p>
+              <button id="btn-toggle-mantenimiento" class="btn btn-primary btn-block" onclick="alternarMantenimiento()">
+                Cargando estado...
+              </button>
+            </div>
+
+            <form onsubmit="guardarTarifas(event)">
+              <div class="grid-2">
+                <div class="form-group">
+                  <label>Módulo Jefe ($)</label>
+                  <input type="number" id="cfg-jefe" step="0.01" required />
+                </div>
+                <div class="form-group">
+                  <label>Módulo Subalterno ($)</label>
+                  <input type="number" id="cfg-sub" step="0.01" required />
+                </div>
+                <div class="form-group">
+                  <label>Litro Gasoil / Móvil ($)</label>
+                  <input type="number" id="cfg-gasoil" step="0.01" required />
+                </div>
+                <div class="form-group">
+                  <label>Litro Nafta / Moto ($)</label>
+                  <input type="number" id="cfg-nafta" step="0.01" required />
+                </div>
+                <div class="form-group">
+                  <label>Canon Recurso ($)</label>
+                  <input type="number" id="cfg-canon" step="0.01" required />
+                </div>
+              </div>
+              <button type="submit" class="btn btn-success btn-block">💾 Actualizar Tarifas</button>
+            </form>
+          </div>
+
+          <!-- GESTIÓN DE USUARIOS -->
+          <div class="card">
+            <div class="card-title">👥 Alta / Edición de Usuarios</div>
+            <form onsubmit="guardarUsuario(event)">
+              <div class="grid-2">
+                <div class="form-group">
+                  <label>D.N.I. *</label>
+                  <input type="text" id="usr-dni" inputmode="numeric" required />
+                </div>
+                <div class="form-group">
+                  <label>Apellido y Nombre *</label>
+                  <input type="text" id="usr-nombre" required />
+                </div>
+                <div class="form-group">
+                  <label>Regional *</label>
+                  <input type="text" id="usr-regional" value="Unidad Regional Quinta" required />
+                </div>
+                <div class="form-group">
+                  <label>Dependencia *</label>
+                  <input type="text" id="usr-dependencia" placeholder="Ej. Cría. Chamical / Cría. Olta" required />
+                </div>
+                <div class="form-group">
+                  <label>Rol *</label>
+                  <select id="usr-rol">
+                    <option value="Colaborador">Colaborador (Dependencia)</option>
+                    <option value="Observador">Observador (Solo Lectura)</option>
+                    <option value="Administrador">Administrador (Central)</option>
+                  </select>
+                </div>
+              </div>
+              <button type="submit" class="btn btn-primary btn-block">➕ Guardar Usuario (Clave prov. 1234)</button>
+            </form>
+
+            <div class="table-wrap" style="margin-top:14px; max-height:260px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>DNI</th>
+                    <th>Nombre</th>
+                    <th>Dependencia</th>
+                    <th>Rol</th>
+                    <th>Clave</th>
+                  </tr>
+                </thead>
+                <tbody id="tbody-usuarios"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- AUDITORÍA -->
+        <div class="card">
+          <div class="card-title">📜 Registro de Auditoría del Sistema</div>
+          <div class="table-wrap" style="max-height:280px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Fecha y Hora</th>
+                  <th>Usuario</th>
+                  <th>Acción</th>
+                  <th>Detalle</th>
+                </tr>
+              </thead>
+              <tbody id="tbody-auditoria"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
