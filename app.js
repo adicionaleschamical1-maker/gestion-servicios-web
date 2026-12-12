@@ -1,7 +1,7 @@
 // =========================================================================
 // CONFIGURACIÓN GENERAL - APP WEB SERVICIOS ADICIONALES
 // =========================================================================
-const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbwh6t07cnZ5n2w1cBFRQo6ZIdIab3nYJ-iASS6VSia5J5ca18-SD11OJSzYnHm-NFTZ/exec";
+const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbyPbhLLzoJFUiRpZkgme3hm1PByBR96LjkUMW6hD2AaaT22QRz7Td7TE8tCRmA9d2degA/exec";
 const ITEMS_POR_PAGINA = 10;
 
 const REGIONALES_SISTEMA = [
@@ -133,13 +133,6 @@ function formatearFechaArg(fechaVal) {
   return s;
 }
 
-function fechaParaId(fechaIso) {
-  if (!fechaIso) return "";
-  const parts = String(fechaIso).split("-");
-  if (parts.length !== 3) return "";
-  return `${parts[2]}${parts[1]}${parts[0].slice(-2)}`;
-}
-
 function calcularHorasTurno(inicio, fin) {
   if (!inicio || !fin) return 4;
   const [h1, m1] = inicio.split(":").map(Number);
@@ -169,7 +162,6 @@ function perteneceARegional(regFila, depFila) {
   const rNorm = normalizarRegional(regFila);
   if (rNorm) return rNorm === objetivo;
 
-  // Fallback por dependencia si el registro antiguo no tenía Regional cargada
   const d = String(depFila || "").toLowerCase();
   if (objetivo === "Regional Quinta") {
     return d.includes("chamical") || d.includes("olta") || d.includes("chañar") || d.includes("patquía") || d.includes("tama") || d.includes("loma blanca");
@@ -1072,7 +1064,7 @@ function toggleAcordeon(id) {
 }
 
 // =========================================================================
-// PDF DE ASISTENCIA ESTILO PWA (CON QR DE LIQUIDACIÓN, MÓDULOS, FIRMAS Y CONFORMIDAD)
+// PDF DE ASISTENCIA ESTILO PWA
 // =========================================================================
 function obtenerUrlFichajeQr(idServicio) {
   const u = new URL(GAS_WEB_APP_URL);
