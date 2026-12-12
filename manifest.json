@@ -1,0 +1,16 @@
+{
+  "name": "Servicios Adicionales - Policía de La Rioja",
+  "short_name": "Adicionales LR",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f1f5f9",
+  "theme_color": "#002060",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "https://cdn-icons-png.flaticon.com/512/1022/1022313.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
