@@ -3,6 +3,7 @@
 // =========================================================================
 const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbykVmZxLvTNxO1PYX_a1c5HLs4vCJKnlGKoxlLEsikiGvVPiehbAa7IbIb06MnkthYfCg/exec";
 const ITEMS_POR_PAGINA = 10;
+const DEBUG_FIRMAS_TEMPORAL = true; // Temporal: poner en false o quitar tras verificar qué devuelve la hoja
 
 const REGIONALES_SISTEMA = [
   "Regional Primera",
@@ -40,7 +41,7 @@ const STATE = {
   auditoria: [],
   regionalSeleccionada: "",
   carpetaActiva: "servicios",
-  expedientesAbiertos: false
+  expedientesAbiertos: true
 };
 
 let paginaAdmin = 1;
@@ -377,6 +378,45 @@ async function resolverFirmaDataUrl(rawVal) {
   return await cargarImagenEnCanvasDataUrl(src);
 }
 
+function renderizarCajaDiagnosticoFirmas(gruposFiltrados) {
+  if (!DEBUG_FIRMAS_TEMPORAL) return "";
+  const totalFilasAsist = STATE.asistencia.length;
+  const muestra = (gruposFiltrados && gruposFiltrados[0] && gruposFiltrados[0].registros[0])
+    || STATE.asistencia[0]
+    || null;
+
+  if (!muestra) {
+    return `
+      <div class="info-banner" style="margin-bottom:12px; background:#fffbeb; border-color:#f59e0b; color:#78350f;">
+        <b>[DIAGNÓSTICO TEMPORAL FIRMAS]:</b> <code>STATE.asistencia</code> tiene <b>0</b> filas cargadas desde el backend.
+      </div>
+    `;
+  }
+
+  const claves = Object.keys(muestra);
+  const resClaves = claves.map(k => {
+    const v = muestra[k];
+    const txt = v === null || v === undefined ? "" : String(v).trim();
+    const preview = txt.length > 42 ? `${txt.slice(0, 42)}... (len=${txt.length})` : (txt || "(vacío)");
+    return `<li><code>${escapeHtml(k)}</code>: ${escapeHtml(preview)}</li>`;
+  }).join("");
+
+  const valEf = obtenerValorFirmaEfectivo(muestra);
+  const valRe = obtenerValorFirmaResponsable(muestra);
+
+  console.log("[DIAGNÓSTICO FIRMAS] Total asistencia:", totalFilasAsist, "Muestra:", muestra);
+
+  return `
+    <div class="info-banner" style="margin-bottom:12px; background:#fffbeb; border-color:#f59e0b; color:#451a03;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+        <b>[DIAGNÓSTICO TEMPORAL FIRMAS] Total filas asistencia: ${totalFilasAsist} | ID muestra: <code>${escapeHtml(muestra["ID Servicio"] || "-")}</code></b>
+        <span style="font-size:0.78rem;">Firma efectivo detectada: <b>${valEf ? "SÍ" : "NO"}</b> | Firma responsable detectada: <b>${valRe ? "SÍ" : "NO"}</b></span>
+      </div>
+      <ul style="margin:6px 0 0 18px; padding:0; font-size:0.78rem;">${resClaves}</ul>
+    </div>
+  `;
+}
+
 // =========================================================================
 // COMUNICACIÓN CON GOOGLE APPS SCRIPT
 // =========================================================================
@@ -538,7 +578,7 @@ async function ingresarAppPrincipal() {
 
   if (esAdmin) {
     STATE.regionalSeleccionada = "";
-    STATE.expedientesAbiertos = false;
+    STATE.expedientesAbiertos = true;
     const selReg = document.getElementById("select-regional-filtro");
     if (selReg) selReg.value = "";
     document.getElementById("nivel-regionales").classList.remove("hidden");
@@ -556,7 +596,7 @@ async function ingresarAppPrincipal() {
 function cerrarSesion() {
   STATE.usuario = null;
   STATE.regionalSeleccionada = "";
-  STATE.expedientesAbiertos = false;
+  STATE.expedientesAbiertos = true;
   document.getElementById("login-dni").value = "";
   document.getElementById("login-pass").value = "";
   document.getElementById("view-app").classList.add("hidden");
@@ -578,7 +618,7 @@ function confirmarSeleccionRegional() {
   }
 
   STATE.regionalSeleccionada = reg;
-  STATE.expedientesAbiertos = false;
+  STATE.expedientesAbiertos = true;
   document.getElementById("nivel-regionales").classList.add("hidden");
   document.getElementById("nivel-configuracion").classList.add("hidden");
   document.getElementById("nivel-carpetas-regional").classList.remove("hidden");
@@ -590,7 +630,7 @@ function confirmarSeleccionRegional() {
 
 function volverARegionales() {
   STATE.regionalSeleccionada = "";
-  STATE.expedientesAbiertos = false;
+  STATE.expedientesAbiertos = true;
   document.getElementById("nivel-carpetas-regional").classList.add("hidden");
   document.getElementById("nivel-configuracion").classList.add("hidden");
   document.getElementById("nivel-regionales").classList.remove("hidden");
@@ -599,12 +639,7 @@ function volverARegionales() {
 
 function abrirCarpetaRegional(carpeta) {
   STATE.carpetaActiva = carpeta;
-
-  if (carpeta === "servicios") {
-    STATE.expedientesAbiertos = true;
-  } else {
-    STATE.expedientesAbiertos = false;
-  }
+  STATE.expedientesAbiertos = true;
 
   document.querySelectorAll(".carpetas-grid .carpeta-btn").forEach(btn => {
     btn.classList.toggle("active", btn.dataset.carpeta === carpeta);
@@ -622,7 +657,7 @@ function abrirCarpetaRegional(carpeta) {
 }
 
 function alternarContenidoCarpetaServicios() {
-  STATE.expedientesAbiertos = !STATE.expedientesAbiertos;
+  STATE.expedientesAbiertos = true;
   renderizarPanelAdmin();
 }
 
@@ -999,7 +1034,7 @@ function renderizarMisServicios() {
 }
 
 // =========================================================================
-// CARPETA 1: SERVICIOS (SE MUESTRA AL PRESIONAR LA CARPETA "SERVICIOS")
+// CARPETA 1: SERVICIOS (SE MUESTRA DIRECTO AL PRESIONAR "SERVICIOS")
 // =========================================================================
 function poblarFiltroDependenciasRegional() {
   const sel = document.getElementById("admin-filtro-dep");
@@ -1021,6 +1056,8 @@ function poblarFiltroDependenciasRegional() {
 }
 
 function renderizarPanelAdmin() {
+  STATE.expedientesAbiertos = true;
+
   const depFiltro = document.getElementById("admin-filtro-dep")?.value || "TODAS";
   const estFiltro = document.getElementById("admin-filtro-estado")?.value || "TODOS";
   const q = String(document.getElementById("admin-filtro-texto")?.value || "").trim().toLowerCase();
@@ -1051,15 +1088,6 @@ function renderizarPanelAdmin() {
     });
 
   document.getElementById("contador-resultados-admin").textContent = `${filtrados.length} expediente(s)`;
-
-  const cont = document.getElementById("admin-lista-servicios");
-  const pag = document.getElementById("paginacion-admin");
-
-  if (!STATE.expedientesAbiertos) {
-    if (cont) cont.innerHTML = "";
-    if (pag) pag.innerHTML = "";
-    return;
-  }
 
   renderizarListaExpedientes(filtrados, "admin-lista-servicios", "paginacion-admin", paginaAdmin, (p) => {
     paginaAdmin = p;
@@ -1213,8 +1241,10 @@ function renderizarCarpetasAsistencias() {
     );
   }
 
+  const diagHtml = renderizarCajaDiagnosticoFirmas(grupos);
+
   if (grupos.length === 0) {
-    cont.innerHTML = `<div class="info-banner">No hay planillas de asistencia vinculadas a servicios en esta regional.</div>`;
+    cont.innerHTML = `${diagHtml}<div class="info-banner">No hay planillas de asistencia vinculadas a servicios en esta regional.</div>`;
     pag.innerHTML = "";
     return;
   }
@@ -1223,7 +1253,7 @@ function renderizarCarpetasAsistencias() {
   const pagSegura = Math.min(Math.max(1, paginaAsistencias), totalPaginas);
   const slice = grupos.slice((pagSegura - 1) * ITEMS_POR_PAGINA, pagSegura * ITEMS_POR_PAGINA);
 
-  cont.innerHTML = slice.map((g, idx) => {
+  cont.innerHTML = diagHtml + slice.map((g, idx) => {
     const bodyId = `acord-asist-${pagSegura}-${idx}`;
     const filasHtml = g.registros.map((r, i) => {
       const rawFirma = obtenerValorFirmaEfectivo(r);
@@ -1507,16 +1537,16 @@ async function descargarPdfAsistenciaPWA(idServicio) {
     doc.text(`${grp.tituloBase} - ${grp.items.length} efectivo(s)`, 13, y + 5);
     y += 7.5;
 
-    doc.setFillColor(248, 250, 252);
-    doc.setDrawColor(203, 213, 225);
-    doc.setLineWidth(0.25);
+    doc.setFillColor(226, 232, 240);
+    doc.setDrawColor(148, 163, 184);
+    doc.setLineWidth(0.3);
     cols.forEach(c => {
       doc.rect(c.x, y, c.w, 7, "FD");
       doc.setTextColor(15, 23, 42);
       doc.setFont("helvetica", "bold");
       doc.setFontSize(7.5);
       const tx = c.align === "center" ? c.x + c.w / 2 : c.x + 2;
-      doc.text(c.titulo, tx, y + 4.8, { align: c.align });
+      doc.text(c.titulo, tx, y + 4.7, { align: c.align });
     });
     y += 7;
 
