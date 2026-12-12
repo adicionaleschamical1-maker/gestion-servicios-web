@@ -39,7 +39,8 @@ const STATE = {
   asistencia: [],
   auditoria: [],
   regionalSeleccionada: "",
-  carpetaActiva: "servicios"
+  carpetaActiva: "servicios",
+  expedientesAbiertos: false
 };
 
 let paginaAdmin = 1;
@@ -51,6 +52,7 @@ let paginaAsistencias = 1;
 // =========================================================================
 document.addEventListener("DOMContentLoaded", async () => {
   poblarDatalistPredios();
+  vincularSelectorRegionalDirecto();
   refrescarIconos();
 
   if ("serviceWorker" in navigator) {
@@ -61,6 +63,16 @@ document.addEventListener("DOMContentLoaded", async () => {
   renderizarDiasHorario();
   recalcularTodo();
 });
+
+function vincularSelectorRegionalDirecto() {
+  const sel = document.getElementById("select-regional-filtro");
+  if (!sel) return;
+  sel.onchange = () => {
+    if (String(sel.value || "").trim()) {
+      confirmarSeleccionRegional();
+    }
+  };
+}
 
 function refrescarIconos() {
   if (window.lucide && typeof window.lucide.createIcons === "function") {
@@ -193,6 +205,71 @@ function obtenerNombreEfectivo(reg) {
 function esAdminOSuperAdmin(rol) {
   const r = String(rol || "").trim().toLowerCase();
   return r === "administrador" || r === "admin" || r === "superadministrador" || r === "superadmin";
+}
+
+// =========================================================================
+// HELPERS DE FIRMAS DIGITALES (COLUMNA K: Enlace Firma / COLUMNA N: Firma Responsable)
+// =========================================================================
+function obtenerValorFirmaEfectivo(reg) {
+  if (!reg || typeof reg !== "object") return "";
+  return String(
+    reg["Enlace Firma"] ||
+    reg["Firma_Base64"] ||
+    reg["Firma Digital"] ||
+    reg["Firma"] ||
+    ""
+  ).trim();
+}
+
+function obtenerValorFirmaResponsable(reg) {
+  if (!reg || typeof reg !== "object") return "";
+  return String(
+    reg["Firma Responsable"] ||
+    reg["Firma_Responsable"] ||
+    ""
+  ).trim();
+}
+
+function extraerIdDrive(url) {
+  const s = String(url || "").trim();
+  const m1 = s.match(/\/d\/([a-zA-Z0-9_-]{10,})/);
+  if (m1 && m1[1]) return m1[1];
+  const m2 = s.match(/[?&]id=([a-zA-Z0-9_-]{10,})/);
+  if (m2 && m2[1]) return m2[1];
+  return "";
+}
+
+function normalizarSrcFirma(rawVal) {
+  const s = String(rawVal || "").trim();
+  if (!s) return "";
+  if (s.startsWith("data:image")) return s;
+  if (s.startsWith("iVBORw0KG")) return `data:image/png;base64,${s}`;
+  if (s.startsWith("/9j/")) return `data:image/jpeg;base64,${s}`;
+  const driveId = extraerIdDrive(s);
+  if (driveId) {
+    return `https://lh3.googleusercontent.com/d/${driveId}`;
+  }
+  return s;
+}
+
+async function resolverFirmaDataUrl(rawVal) {
+  const src = normalizarSrcFirma(rawVal);
+  if (!src) return "";
+  if (src.startsWith("data:image")) return src;
+
+  try {
+    const resp = await fetch(src);
+    if (!resp.ok) return "";
+    const blob = await resp.blob();
+    return await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(typeof reader.result === "string" ? reader.result : "");
+      reader.onerror = () => resolve("");
+      reader.readAsDataURL(blob);
+    });
+  } catch (e) {
+    return "";
+  }
 }
 
 // =========================================================================
@@ -356,7 +433,8 @@ async function ingresarAppPrincipal() {
 
   if (esAdmin) {
     STATE.regionalSeleccionada = "";
-    document.getElementById("select-regional-filtro").value = "";
+    const selReg = document.getElementById("select-regional-filtro");
+    if (selReg) selReg.value = "";
     document.getElementById("nivel-regionales").classList.remove("hidden");
     document.getElementById("nivel-carpetas-regional").classList.add("hidden");
     document.getElementById("nivel-configuracion").classList.add("hidden");
@@ -365,12 +443,14 @@ async function ingresarAppPrincipal() {
     poblarSelectorEnlacesColab();
   }
 
+  vincularSelectorRegionalDirecto();
   refrescarIconos();
 }
 
 function cerrarSesion() {
   STATE.usuario = null;
   STATE.regionalSeleccionada = "";
+  STATE.expedientesAbiertos = false;
   document.getElementById("login-dni").value = "";
   document.getElementById("login-pass").value = "";
   document.getElementById("view-app").classList.add("hidden");
@@ -392,6 +472,7 @@ function confirmarSeleccionRegional() {
   }
 
   STATE.regionalSeleccionada = reg;
+  STATE.expedientesAbiertos = false;
   document.getElementById("nivel-regionales").classList.add("hidden");
   document.getElementById("nivel-configuracion").classList.add("hidden");
   document.getElementById("nivel-carpetas-regional").classList.remove("hidden");
@@ -403,6 +484,7 @@ function confirmarSeleccionRegional() {
 
 function volverARegionales() {
   STATE.regionalSeleccionada = "";
+  STATE.expedientesAbiertos = false;
   document.getElementById("nivel-carpetas-regional").classList.add("hidden");
   document.getElementById("nivel-configuracion").classList.add("hidden");
   document.getElementById("nivel-regionales").classList.remove("hidden");
@@ -425,6 +507,11 @@ function abrirCarpetaRegional(carpeta) {
   if (carpeta === "qr") poblarSelectorEnlaces();
 
   refrescarIconos();
+}
+
+function alternarContenidoCarpetaServicios() {
+  STATE.expedientesAbiertos = !STATE.expedientesAbiertos;
+  renderizarPanelAdmin();
 }
 
 function abrirConfiguracionAdmin() {
@@ -794,7 +881,7 @@ function renderizarMisServicios() {
 }
 
 // =========================================================================
-// CARPETA 1: SERVICIOS (EXPEDIENTES COMPLETOS POR REGIONAL)
+// CARPETA 1: SERVICIOS (CONTENIDO PLEGADO HASTA ABRIR LA CARPETA)
 // =========================================================================
 function poblarFiltroDependenciasRegional() {
   const sel = document.getElementById("admin-filtro-dep");
@@ -844,10 +931,43 @@ function renderizarPanelAdmin() {
 
   document.getElementById("contador-resultados-admin").textContent = `${filtrados.length} expediente(s)`;
 
+  const cont = document.getElementById("admin-lista-servicios");
+  const pag = document.getElementById("paginacion-admin");
+
+  if (!STATE.expedientesAbiertos) {
+    if (cont) {
+      cont.innerHTML = `
+        <div class="expediente-card" style="cursor:pointer; display:flex; justify-content:space-between; align-items:center;" onclick="alternarContenidoCarpetaServicios()">
+          <div>
+            <div class="expediente-id">Carpeta de Expedientes de Servicios (${filtrados.length})</div>
+            <div class="expediente-meta">El contenido está guardado dentro de la carpeta. Tocá aquí o en "Abrir Expedientes" para desplegarlo.</div>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm">Abrir Expedientes</button>
+        </div>
+      `;
+    }
+    if (pag) pag.innerHTML = "";
+    return;
+  }
+
+  if (cont) {
+    cont.insertAdjacentHTML("beforebegin", "");
+  }
+
   renderizarListaExpedientes(filtrados, "admin-lista-servicios", "paginacion-admin", paginaAdmin, (p) => {
     paginaAdmin = p;
     renderizarPanelAdmin();
   }, true);
+
+  if (cont) {
+    cont.insertAdjacentHTML(
+      "afterbegin",
+      `<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <span style="font-size:0.85rem; color:#475569;">Mostrando expedientes de la carpeta</span>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="alternarContenidoCarpetaServicios()">Ocultar en Carpeta</button>
+      </div>`
+    );
+  }
 }
 
 function renderizarListaExpedientes(lista, contId, pagId, paginaActual, onPageChange, mostrarAccionesAdmin) {
@@ -941,7 +1061,7 @@ async function cambiarEstadoServicio(idServicio, nuevoEstado) {
 }
 
 // =========================================================================
-// CARPETA 2: ASISTENCIAS (SOLO PLANILLAS VINCULADAS AL ID DEL SERVICIO)
+// CARPETA 2: ASISTENCIAS (CON FIRMAS DE ENLACE FIRMA Y FIRMA RESPONSABLE)
 // =========================================================================
 function renderizarCarpetasAsistencias() {
   const cont = document.getElementById("lista-carpetas-asistencias");
@@ -967,8 +1087,21 @@ function renderizarCarpetasAsistencias() {
         dependencia: depSrv || "-",
         evento: reg["Tipo de Evento"] || (srvMatch ? srvMatch["Tipo de Evento"] : "-"),
         fecha: reg["Fecha del Evento"] || (srvMatch ? srvMatch["Fecha Evento"] : "-"),
+        responsable: String(reg["Responsable Evento"] || "").trim(),
+        dniResponsable: String(reg["DNI Responsable"] || "").trim(),
+        firmaResponsable: obtenerValorFirmaResponsable(reg),
         registros: []
       };
+    } else {
+      if (!gruposMap[idSrv].responsable && reg["Responsable Evento"]) {
+        gruposMap[idSrv].responsable = String(reg["Responsable Evento"]).trim();
+      }
+      if (!gruposMap[idSrv].dniResponsable && reg["DNI Responsable"]) {
+        gruposMap[idSrv].dniResponsable = String(reg["DNI Responsable"]).trim();
+      }
+      if (!gruposMap[idSrv].firmaResponsable && obtenerValorFirmaResponsable(reg)) {
+        gruposMap[idSrv].firmaResponsable = obtenerValorFirmaResponsable(reg);
+      }
     }
     gruposMap[idSrv].registros.push(reg);
   });
@@ -996,9 +1129,9 @@ function renderizarCarpetasAsistencias() {
   cont.innerHTML = slice.map((g, idx) => {
     const bodyId = `acord-asist-${pagSegura}-${idx}`;
     const filasHtml = g.registros.map((r, i) => {
-      const firma = String(r["Enlace Firma"] || r["Firma_Base64"] || "").trim();
-      const firmaCelda = firma.startsWith("data:image")
-        ? `<img src="${firma}" alt="Firma" style="height:28px; max-width:90px; object-fit:contain; border:1px solid #e2e8f0; background:#fff;" />`
+      const srcFirma = normalizarSrcFirma(obtenerValorFirmaEfectivo(r));
+      const firmaCelda = srcFirma
+        ? `<img src="${escapeHtml(srcFirma)}" alt="Firma" style="height:30px; max-width:96px; object-fit:contain; border:1px solid #e2e8f0; background:#fff; padding:2px;" />`
         : `<span style="color:#64748b; font-size:0.75rem;">Sin firma digital</span>`;
 
       return `
@@ -1013,6 +1146,18 @@ function renderizarCarpetasAsistencias() {
         </tr>
       `;
     }).join("");
+
+    const srcResp = normalizarSrcFirma(g.firmaResponsable);
+    const bloqueResp = (g.responsable || g.dniResponsable || srcResp) ? `
+      <div style="margin-top:10px; padding:10px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+        <div style="font-size:0.82rem;">
+          <b>Encargado / Responsable:</b> ${escapeHtml(g.responsable || "-")} | <b>DNI:</b> ${escapeHtml(g.dniResponsable || "-")}
+        </div>
+        <div>
+          ${srcResp ? `<img src="${escapeHtml(srcResp)}" alt="Firma Responsable" style="height:34px; max-width:120px; object-fit:contain; border:1px solid #cbd5e1; background:#fff; padding:2px;" />` : ""}
+        </div>
+      </div>
+    ` : "";
 
     return `
       <div class="acordeon-item">
@@ -1044,6 +1189,7 @@ function renderizarCarpetasAsistencias() {
               <tbody>${filasHtml}</tbody>
             </table>
           </div>
+          ${bloqueResp}
         </div>
       </div>
     `;
@@ -1064,7 +1210,7 @@ function toggleAcordeon(id) {
 }
 
 // =========================================================================
-// PDF DE ASISTENCIA ESTILO PWA
+// PDF DE ASISTENCIA ESTILO PWA (CON FIRMAS RESUELTAS DE COL K Y COL N)
 // =========================================================================
 function obtenerUrlFichajeQr(idServicio) {
   const u = new URL(GAS_WEB_APP_URL);
@@ -1115,10 +1261,29 @@ async function descargarPdfAsistenciaPWA(idServicio) {
     return;
   }
 
-  mostrarLoader("Generando planilla PDF oficial...");
+  mostrarLoader("Generando planilla PDF oficial y cargando firmas...");
   const srv = STATE.servicios.find(s => String(s["ID Servicio"] || "").trim() === idServicio) || {};
   const urlLiquidacion = obtenerUrlLiquidacionQr(idServicio);
   const qrDataUrl = await generarQrDataUrl(urlLiquidacion);
+
+  // Resolver todas las firmas de efectivos y del responsable antes de armar el PDF
+  const firmasResueltas = await Promise.all(
+    registros.map(r => resolverFirmaDataUrl(obtenerValorFirmaEfectivo(r)))
+  );
+  const mapaFirmas = new Map();
+  registros.forEach((r, idx) => {
+    mapaFirmas.set(r, firmasResueltas[idx] || "");
+  });
+
+  const regConResp = registros.find(r =>
+    String(r["Responsable Evento"] || "").trim() ||
+    String(r["DNI Responsable"] || "").trim() ||
+    String(obtenerValorFirmaResponsable(r) || "").trim()
+  ) || registros[0];
+
+  const respNombre = String(regConResp["Responsable Evento"] || "").trim();
+  const respDni = String(regConResp["DNI Responsable"] || "").trim();
+  const respFirmaDataUrl = await resolverFirmaDataUrl(obtenerValorFirmaResponsable(regConResp));
 
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
@@ -1271,7 +1436,7 @@ async function descargarPdfAsistenciaPWA(idServicio) {
       const jerarquia = String(r["Jerarquía"] || "-");
       const dni = String(r["DNI"] || "-");
       const puesto = String(r["Puesto Asignado"] || "-");
-      const firma = String(r["Enlace Firma"] || r["Firma_Base64"] || "").trim();
+      const firmaDataUrl = mapaFirmas.get(r) || "";
 
       doc.setTextColor(15, 23, 42);
       doc.setFont("helvetica", "bold");
@@ -1293,13 +1458,14 @@ async function descargarPdfAsistenciaPWA(idServicio) {
       const pueLines = doc.splitTextToSize(puesto, 35);
       doc.text(pueLines.slice(0, 2), 130, y + 5.5);
 
-      if (firma.startsWith("data:image")) {
+      if (firmaDataUrl && firmaDataUrl.startsWith("data:image")) {
         try {
-          const fmt = firma.includes("image/jpeg") ? "JPEG" : "PNG";
-          doc.addImage(firma, fmt, 168, y + 1.5, 30, altoFila - 3);
+          const fmt = firmaDataUrl.includes("image/jpeg") || firmaDataUrl.includes("image/jpg") ? "JPEG" : "PNG";
+          doc.addImage(firmaDataUrl, fmt, 168, y + 1.5, 30, altoFila - 3);
         } catch (e) {
           doc.setFont("helvetica", "normal");
           doc.setFontSize(7);
+          doc.setTextColor(71, 85, 105);
           doc.text("Firmado", 183, y + 8, { align: "center" });
         }
       } else {
@@ -1319,10 +1485,6 @@ async function descargarPdfAsistenciaPWA(idServicio) {
     doc.addPage();
     y = 14;
   }
-
-  const respNombre = String(registros[0]["Responsable Evento"] || "").trim();
-  const respDni = String(registros[0]["DNI Responsable"] || "").trim();
-  const respFirma = String(registros[0]["Firma Responsable"] || "").trim();
 
   doc.setFillColor(255, 255, 255);
   doc.setDrawColor(13, 43, 91);
@@ -1353,10 +1515,10 @@ async function descargarPdfAsistenciaPWA(idServicio) {
   doc.roundedRect(128, y + 10.5, 66, 17, 2, 2, "S");
   doc.setLineDashPattern([], 0);
 
-  if (respFirma.startsWith("data:image")) {
+  if (respFirmaDataUrl && respFirmaDataUrl.startsWith("data:image")) {
     try {
-      const fmtR = respFirma.includes("image/jpeg") ? "JPEG" : "PNG";
-      doc.addImage(respFirma, fmtR, 131, y + 12, 60, 14);
+      const fmtR = respFirmaDataUrl.includes("image/jpeg") || respFirmaDataUrl.includes("image/jpg") ? "JPEG" : "PNG";
+      doc.addImage(respFirmaDataUrl, fmtR, 131, y + 12, 60, 14);
     } catch (e) {}
   }
 
