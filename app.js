@@ -1,231 +1,323 @@
-// ============================================================================
-// CONFIGURACIÓN DE CONEXIÓN AL BACKEND (APPS SCRIPT DE COPIA DE PRUEBAS)
-// ============================================================================
-const URL_APPS_SCRIPT = "https://script.google.com/macros/s/AKfycbyPbhLLzoJFUiRpZkgme3hm1PByBR96LjkUMW6hD2AaaT22QRz7Td7TE8tCRmA9d2degA/exec";
-
+// =========================================================================
+// CONFIGURACIÓN GENERAL - APP WEB SERVICIOS ADICIONALES
+// =========================================================================
+const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbwh6t07cnZ5n2w1cBFRQo6ZIdIab3nYJ-iASS6VSia5J5ca18-SD11OJSzYnHm-NFTZ/exec";
 const ITEMS_POR_PAGINA = 10;
+
+const REGIONALES_SISTEMA = [
+  "Regional Primera",
+  "Regional Segunda",
+  "Regional Tercera",
+  "Regional Cuarta",
+  "Regional Quinta",
+  "Regional Sexta"
+];
+
+const PREDIOS_SUGERIDOS = [
+  "Club Tiro Federal",
+  "Club Joaquín V. González",
+  "Banco Rioja",
+  "Banco Nación",
+  "A.N.Se.S.",
+  "Polideportivo Municipal",
+  "Predio Ferial"
+];
+
+const STATE = {
+  usuario: null,
+  mantenimiento: false,
+  tarifas: {
+    precio_jefe: 33000,
+    precio_sub: 28000,
+    precio_gasoil: 1100,
+    precio_nafta: 1200,
+    precio_canon: 5000
+  },
+  usuarios: [],
+  padron: [],
+  servicios: [],
+  asistencia: [],
+  auditoria: [],
+  regionalSeleccionada: "",
+  carpetaActiva: "servicios"
+};
+
 let paginaAdmin = 1;
 let paginaMisServicios = 1;
 let paginaAsistencias = 1;
 
-const STATE = {
-  usuario: null,
-  servicios: [],
-  usuarios: [],
-  asistencia: [],
-  config: {},
-  organizadores: [],
-  pagadores: [],
-  predios: [],
-  auditoria: [],
-  tarifas: {
-    precio_jefe: 28000,
-    precio_sub: 24000,
-    precio_combustible: 1300,
-    precio_nafta: 1200,
-    precio_canon_recurso: 15000
-  },
-  mantenimiento: false
-};
+// =========================================================================
+// INICIALIZACIÓN
+// =========================================================================
+document.addEventListener("DOMContentLoaded", async () => {
+  poblarDatalistPredios();
+  refrescarIconos();
 
-// ============================================================================
-// INICIALIZACIÓN, ICONOS Y NOTIFICACIONES FLOTANTES (TOASTS)
-// ============================================================================
-window.addEventListener("DOMContentLoaded", async () => {
-  activarIconos();
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  }
+
+  await cargarDatosIniciales(false);
   renderizarDiasHorario();
-  await recargarTodo(true);
+  recalcularTodo();
 });
 
-function activarIconos() {
-  if (window.lucide) {
+function refrescarIconos() {
+  if (window.lucide && typeof window.lucide.createIcons === "function") {
     window.lucide.createIcons();
   }
 }
 
-function notificar(mensaje, tipo = "info") {
-  const cont = document.getElementById("toast-container");
-  const toast = document.createElement("div");
-  toast.className = `toast ${tipo}`;
-  const icono = tipo === "success" ? "check-circle-2" : (tipo === "error" ? "alert-circle" : (tipo === "warn" ? "alert-triangle" : "info"));
-  toast.innerHTML = `<i data-lucide="${icono}" class="icon-sm"></i><span>${mensaje}</span>`;
-  cont.appendChild(toast);
-  activarIconos();
-  setTimeout(() => {
-    toast.style.opacity = "0";
-    toast.style.transform = "translateX(30px)";
-    toast.style.transition = "all 0.25s ease";
-    setTimeout(() => toast.remove(), 260);
-  }, 3600);
+function poblarDatalistPredios() {
+  const dl = document.getElementById("lista-predios");
+  if (!dl) return;
+  dl.innerHTML = PREDIOS_SUGERIDOS.map(p => `<option value="${escapeHtml(p)}"></option>`).join("");
 }
 
-function mostrarLoader(texto = "Sincronizando datos...") {
-  document.getElementById("loader-text").innerText = texto;
-  document.getElementById("global-loader").classList.remove("hidden");
+function mostrarLoader(texto = "Procesando...") {
+  const el = document.getElementById("global-loader");
+  const txt = document.getElementById("loader-text");
+  if (txt) txt.textContent = texto;
+  if (el) el.classList.remove("hidden");
 }
 
 function ocultarLoader() {
-  document.getElementById("global-loader").classList.add("hidden");
+  const el = document.getElementById("global-loader");
+  if (el) el.classList.add("hidden");
 }
 
-async function apiPost(payload) {
-  const resp = await fetch(URL_APPS_SCRIPT, {
+function notificar(mensaje, tipo = "ok") {
+  const cont = document.getElementById("toast-container");
+  if (!cont) return;
+  const div = document.createElement("div");
+  div.className = `toast ${tipo}`;
+  div.textContent = mensaje;
+  cont.appendChild(div);
+  setTimeout(() => div.remove(), 3600);
+}
+
+// =========================================================================
+// UTILIDADES DE FORMATO Y SEGURIDAD
+// =========================================================================
+function escapeHtml(str) {
+  if (str === null || str === undefined) return "";
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
+function escapeJs(str) {
+  return String(str || "")
+    .replace(/\\/g, "\\\\")
+    .replace(/'/g, "\\'")
+    .replace(/"/g, '\\"')
+    .replace(/\n/g, "\\n");
+}
+
+function formatearMoneda(num) {
+  const n = Number(num) || 0;
+  return n.toLocaleString("es-AR", { style: "currency", currency: "ARS", minimumFractionDigits: 2 });
+}
+
+function formatearFechaArg(fechaVal) {
+  if (!fechaVal) return "";
+  const s = String(fechaVal).trim();
+  if (/^\d{2}\/\d{2}\/\d{4}$/.test(s)) return s;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const [y, m, d] = s.split("-");
+    return `${d}/${m}/${y}`;
+  }
+  return s;
+}
+
+function fechaParaId(fechaIso) {
+  if (!fechaIso) return "";
+  const parts = String(fechaIso).split("-");
+  if (parts.length !== 3) return "";
+  return `${parts[2]}${parts[1]}${parts[0].slice(-2)}`;
+}
+
+function calcularHorasTurno(inicio, fin) {
+  if (!inicio || !fin) return 4;
+  const [h1, m1] = inicio.split(":").map(Number);
+  const [h2, m2] = fin.split(":").map(Number);
+  let min1 = (h1 || 0) * 60 + (m1 || 0);
+  let min2 = (h2 || 0) * 60 + (m2 || 0);
+  if (min2 <= min1) min2 += 24 * 60;
+  const diffHoras = (min2 - min1) / 60;
+  return diffHoras > 0 ? Math.round(diffHoras * 10) / 10 : 4;
+}
+
+function normalizarRegional(reg) {
+  const r = String(reg || "").trim().toLowerCase();
+  if (!r) return "";
+  if (r.includes("primera") || r.includes("1") || r.includes("capital")) return "Regional Primera";
+  if (r.includes("segunda") || r.includes("2") || r.includes("chilecito")) return "Regional Segunda";
+  if (r.includes("tercera") || r.includes("3") || r.includes("aimogasta")) return "Regional Tercera";
+  if (r.includes("cuarta") || r.includes("4") || r.includes("villa union") || r.includes("villa unión")) return "Regional Cuarta";
+  if (r.includes("quinta") || r.includes("5") || r.includes("chamical") || r.includes("llanos")) return "Regional Quinta";
+  if (r.includes("sexta") || r.includes("6") || r.includes("chepes")) return "Regional Sexta";
+  return String(reg || "").trim();
+}
+
+function perteneceARegional(regFila, depFila) {
+  const objetivo = normalizarRegional(STATE.regionalSeleccionada);
+  if (!objetivo) return true;
+  const rNorm = normalizarRegional(regFila);
+  if (rNorm) return rNorm === objetivo;
+
+  // Fallback por dependencia si el registro antiguo no tenía Regional cargada
+  const d = String(depFila || "").toLowerCase();
+  if (objetivo === "Regional Quinta") {
+    return d.includes("chamical") || d.includes("olta") || d.includes("chañar") || d.includes("patquía") || d.includes("tama") || d.includes("loma blanca");
+  }
+  return false;
+}
+
+function generarIdServicio(regional, dependencia, fechaArg, correlativo = 1) {
+  const regNum = normalizarRegional(regional).includes("Primera") ? "R1"
+    : normalizarRegional(regional).includes("Segunda") ? "R2"
+    : normalizarRegional(regional).includes("Tercera") ? "R3"
+    : normalizarRegional(regional).includes("Cuarta") ? "R4"
+    : normalizarRegional(regional).includes("Sexta") ? "R6" : "R5";
+
+  const depCod = (String(dependencia || "DEP").replace(/[^A-Za-z]/g, "").toUpperCase().slice(0, 4) || "DEP").padEnd(4, "X");
+  const fechaDig = String(fechaArg || "").replace(/\D/g, "");
+  let fCod = "000000";
+  if (fechaDig.length >= 8) {
+    fCod = `${fechaDig.slice(0, 2)}${fechaDig.slice(2, 4)}${fechaDig.slice(6, 8)}`;
+  }
+  const corr = String(correlativo).padStart(2, "0");
+  return `${regNum}-${depCod}-${fCod}-${corr}`;
+}
+
+function obtenerNombreEfectivo(reg) {
+  return reg["Nombre y Apellido"] || reg["Apellido y Nombre"] || reg["Nombre"] || "-";
+}
+
+function esAdminOSuperAdmin(rol) {
+  const r = String(rol || "").trim().toLowerCase();
+  return r === "administrador" || r === "admin" || r === "superadministrador" || r === "superadmin";
+}
+
+// =========================================================================
+// COMUNICACIÓN CON GOOGLE APPS SCRIPT
+// =========================================================================
+async function llamarGasGet(params = {}) {
+  const url = new URL(GAS_WEB_APP_URL);
+  Object.keys(params).forEach(k => url.searchParams.set(k, params[k]));
+  const resp = await fetch(url.toString(), { method: "GET" });
+  return await resp.json();
+}
+
+async function llamarGasPost(payload) {
+  const resp = await fetch(GAS_WEB_APP_URL, {
     method: "POST",
+    headers: { "Content-Type": "text/plain;charset=utf-8" },
     body: JSON.stringify(payload)
   });
   return await resp.json();
 }
 
-async function recargarTodo(esInicio = false) {
-  mostrarLoader(esInicio ? "Conectando con base de datos..." : "Actualizando registros...");
+async function cargarDatosIniciales(silencioso = false) {
+  if (!silencioso) mostrarLoader("Cargando datos del sistema...");
   try {
-    const res = await apiPost({ action: "obtener_datos_iniciales" });
-    if (res.status === "success") {
-      STATE.servicios = res.servicios || [];
-      STATE.usuarios = res.usuarios || [];
-      STATE.asistencia = res.asistencia || [];
-      STATE.organizadores = res.organizadores || [];
-      STATE.pagadores = res.pagadores || [];
-      STATE.predios = res.predios || [];
-      STATE.auditoria = res.auditoria || [];
-
-      procesarConfiguracion(res.config || []);
-      cargarDatalistPredios();
-
-      if (STATE.usuario) {
-        refrescarVistasUsuarioLogueado();
-      }
-      if (!esInicio) notificar("Datos sincronizados correctamente.", "success");
-    } else {
-      notificar("Error al leer datos: " + (res.message || "Desconocido"), "error");
+    const data = await llamarGasGet({ action: "obtener_datos_iniciales" });
+    if (data && data.status === "success") {
+      STATE.mantenimiento = String(data.mantenimiento || "").toUpperCase() === "ACTIVO";
+      if (data.tarifas) STATE.tarifas = Object.assign({}, STATE.tarifas, data.tarifas);
+      STATE.usuarios = Array.isArray(data.usuarios) ? data.usuarios : [];
+      STATE.padron = Array.isArray(data.padron) ? data.padron : [];
+      STATE.servicios = Array.isArray(data.servicios) ? data.servicios : [];
+      STATE.asistencia = Array.isArray(data.asistencia) ? data.asistencia : [];
+      STATE.auditoria = Array.isArray(data.auditoria) ? data.auditoria : [];
+      actualizarIndicadorMantenimiento();
+      cargarInputsTarifas();
     }
   } catch (err) {
-    console.error(err);
-    notificar("No se pudo conectar con Google Apps Script.", "error");
+    if (!silencioso) notificar("No se pudo conectar con Google Apps Script. Revisá la URL.", "err");
   } finally {
-    ocultarLoader();
-    activarIconos();
+    if (!silencioso) ocultarLoader();
   }
 }
 
-function procesarConfiguracion(listaConfig) {
-  const mapa = {};
-  listaConfig.forEach(item => {
-    const k = String(item.clave || item.Clave || "").trim().toLowerCase();
-    const v = String(item.valor || item.Valor || "").trim();
-    if (k) mapa[k] = v;
-  });
-  STATE.config = mapa;
-
-  STATE.mantenimiento = (mapa["modo_mantenimiento"] || "").toUpperCase() === "ACTIVO";
-
-  if (mapa["precio_jefe"]) STATE.tarifas.precio_jefe = parseFloat(mapa["precio_jefe"]) || 28000;
-  if (mapa["precio_sub"]) STATE.tarifas.precio_sub = parseFloat(mapa["precio_sub"]) || 24000;
-  if (mapa["precio_combustible"]) STATE.tarifas.precio_combustible = parseFloat(mapa["precio_combustible"]) || 1300;
-  if (mapa["precio_nafta"]) STATE.tarifas.precio_nafta = parseFloat(mapa["precio_nafta"]) || 1200;
-  if (mapa["precio_canon_recurso"]) STATE.tarifas.precio_canon_recurso = parseFloat(mapa["precio_canon_recurso"]) || 15000;
-
-  const alertLogin = document.getElementById("alert-mantenimiento-login");
-  if (STATE.mantenimiento) alertLogin.classList.remove("hidden");
-  else alertLogin.classList.add("hidden");
-}
-
-function cargarDatalistPredios() {
-  const dl = document.getElementById("lista-predios");
-  const unicos = new Set();
-  STATE.predios.forEach(p => {
-    const nom = p.nombre || p.predio || Object.values(p)[0];
-    if (nom) unicos.add(String(nom).trim());
-  });
-  STATE.servicios.forEach(s => {
-    if (s["Ubicación Predio"]) unicos.add(String(s["Ubicación Predio"]).trim());
-  });
-  dl.innerHTML = Array.from(unicos).map(u => `<option value="${u}">`).join("");
-}
-
-// ============================================================================
-// FORMATEO DE FECHA ARGENTINA (DD/MM/YYYY) Y GENERACIÓN DE ID OFICIAL R5-...
-// ============================================================================
-function formatearFechaArg(fechaIso) {
-  if (!fechaIso) return "";
-  if (fechaIso.includes("/")) return fechaIso;
-  const partes = fechaIso.split("-");
-  if (partes.length !== 3) return fechaIso;
-  return `${partes[2]}/${partes[1]}/${partes[0]}`;
-}
-
-function generarIdServicioOficial(dependencia, fechaIso) {
-  // Extrae prefijo de 4 letras de la dependencia (ej. "Comisaria Olta" -> "COMI", "Chamical" -> "CHAM")
-  const limpia = String(dependencia || "UR5")
-    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-zA-Z]/g, "").toUpperCase();
-  const prefijoDep = (limpia.substring(0, 4) || "DEP0").padEnd(4, "X");
-
-  // Fecha en formato DDMMAA (ej. "2026-12-12" -> "121226")
-  let dd = "01", mm = "01", aa = "26";
-  if (fechaIso && fechaIso.includes("-")) {
-    const [anio, mes, dia] = fechaIso.split("-");
-    dd = dia.padStart(2, "0");
-    mm = mes.padStart(2, "0");
-    aa = anio.slice(-2);
+async function recargarTodo() {
+  await cargarDatosIniciales(false);
+  if (STATE.usuario && esAdminOSuperAdmin(STATE.usuario.rol)) {
+    poblarFiltroDependenciasRegional();
+    renderizarPanelAdmin();
+    renderizarCarpetasAsistencias();
+    poblarSelectorEnlaces();
+  } else if (STATE.usuario) {
+    renderizarMisServicios();
+    poblarSelectorEnlacesColab();
   }
-  const basePrefijo = `R5-${prefijoDep}-${dd}${mm}${aa}-`;
-
-  // Buscar el correlativo más alto existente con ese mismo prefijo
-  let maxNum = 0;
-  STATE.servicios.forEach(s => {
-    const idExist = String(s["ID Servicio"] || "").trim();
-    if (idExist.startsWith(basePrefijo)) {
-      const resto = idExist.slice(basePrefijo.length).split("_")[0];
-      const num = parseInt(resto, 10);
-      if (!isNaN(num) && num > maxNum) maxNum = num;
-    }
-  });
-
-  const siguiente = String(maxNum + 1).padStart(2, "0");
-  return `${basePrefijo}${siguiente}`;
+  notificar("Datos actualizados.", "ok");
 }
 
-// ============================================================================
-// AUTENTICACIÓN, ROLES Y CONTRASEÑAS
-// ============================================================================
-function procesarLogin(e) {
+// =========================================================================
+// AUTENTICACIÓN Y SESIÓN
+// =========================================================================
+function actualizarIndicadorMantenimiento() {
+  const alertaLogin = document.getElementById("alert-mantenimiento-login");
+  const badgeApp = document.getElementById("badge-mantenimiento");
+  const btnToggle = document.getElementById("btn-toggle-mantenimiento");
+
+  if (alertaLogin) alertaLogin.classList.toggle("hidden", !STATE.mantenimiento);
+  if (badgeApp) badgeApp.classList.toggle("hidden", !STATE.mantenimiento);
+  if (btnToggle) {
+    btnToggle.textContent = STATE.mantenimiento
+      ? "Modo Mantenimiento: ACTIVO (Clic para desactivar)"
+      : "Modo Mantenimiento: INACTIVO (Clic para activar)";
+    btnToggle.className = STATE.mantenimiento ? "btn btn-danger btn-block" : "btn btn-primary btn-block";
+  }
+}
+
+async function procesarLogin(e) {
   e.preventDefault();
-  const dni = document.getElementById("login-dni").value.replace(/\D/g, "").trim();
-  const pass = document.getElementById("login-pass").value.trim();
+  const dniInput = String(document.getElementById("login-dni").value || "").replace(/\D/g, "").trim();
+  const passInput = String(document.getElementById("login-pass").value || "").trim();
   const errEl = document.getElementById("login-error");
-  errEl.innerText = "";
+  errEl.textContent = "";
 
-  const usr = STATE.usuarios.find(u => String(u.dni || u.DNI || "").replace(/\D/g, "").trim() === dni);
+  if (!STATE.usuarios || STATE.usuarios.length === 0) {
+    await cargarDatosIniciales(false);
+  }
+
+  const usr = STATE.usuarios.find(u => String(u.dni || "").replace(/\D/g, "").trim() === dniInput);
   if (!usr) {
-    errEl.innerText = "DNI no registrado en el sistema.";
+    errEl.textContent = "DNI no registrado en el sistema.";
     return;
   }
 
-  const clavePers = String(usr["clave personal"] || usr["Clave Personal"] || "").trim();
-  const claveProv = String(usr["clave"] || usr["Clave"] || "1234").trim();
-  const rol = String(usr.rol || usr.Rol || "Colaborador").trim();
-
-  if (STATE.mantenimiento && rol.toLowerCase() !== "administrador") {
-    errEl.innerText = "Sistema en Mantenimiento. Solo el Administrador puede ingresar.";
+  const esAdmin = esAdminOSuperAdmin(usr.rol);
+  if (STATE.mantenimiento && !esAdmin) {
+    errEl.textContent = "El sistema se encuentra en mantenimiento para dependencias.";
     return;
   }
 
-  if (clavePers !== "") {
-    if (pass !== clavePers) {
-      errEl.innerText = "Contraseña incorrecta.";
+  const clavePers = String(usr.clavePersonal || "").trim();
+  const claveProv = String(usr.claveProvisoria || "").trim() || dniInput;
+
+  if (clavePers) {
+    if (passInput !== clavePers) {
+      errEl.textContent = "Contraseña incorrecta.";
       return;
     }
-    iniciarSesionUsuario(usr);
+    STATE.usuario = usr;
+    await ingresarAppPrincipal();
   } else {
-    if (pass !== claveProv) {
-      errEl.innerText = "Clave provisoria incorrecta.";
+    if (passInput !== claveProv && passInput !== dniInput) {
+      errEl.textContent = "Clave provisoria incorrecta.";
       return;
     }
     STATE.usuario = usr;
     document.getElementById("view-login").classList.add("hidden");
     document.getElementById("view-cambiar-clave").classList.remove("hidden");
-    activarIconos();
+    refrescarIconos();
   }
 }
 
@@ -233,139 +325,164 @@ async function guardarNuevaClavePersonal(e) {
   e.preventDefault();
   const p1 = document.getElementById("new-pass-1").value.trim();
   const p2 = document.getElementById("new-pass-2").value.trim();
-  if (p1 !== p2) {
-    notificar("Las contraseñas no coinciden.", "warn");
+  if (p1.length < 4 || p1 !== p2) {
+    notificar("Las contraseñas deben coincidir y tener al menos 4 caracteres.", "err");
     return;
   }
+
   mostrarLoader("Guardando nueva contraseña...");
-  const dni = String(STATE.usuario.dni || STATE.usuario.DNI).trim();
-  const res = await apiPost({
+  const res = await llamarGasPost({
     action: "cambiar_password",
-    dni: dni,
+    dni: STATE.usuario.dni,
     nueva_password: p1
   });
   ocultarLoader();
 
-  if (res.status === "success") {
-    STATE.usuario["clave personal"] = p1;
+  if (res && res.status === "success") {
+    STATE.usuario.clavePersonal = p1;
     document.getElementById("view-cambiar-clave").classList.add("hidden");
-    notificar("Contraseña personal actualizada.", "success");
-    iniciarSesionUsuario(STATE.usuario);
+    notificar("Contraseña actualizada.", "ok");
+    await ingresarAppPrincipal();
   } else {
-    notificar("Error: " + res.message, "error");
+    notificar(res?.message || "No se pudo actualizar la contraseña.", "err");
   }
 }
 
-function iniciarSesionUsuario(usr) {
-  STATE.usuario = usr;
+async function ingresarAppPrincipal() {
   document.getElementById("view-login").classList.add("hidden");
   document.getElementById("view-cambiar-clave").classList.add("hidden");
   document.getElementById("view-app").classList.remove("hidden");
   document.getElementById("header-actions").classList.remove("hidden");
 
-  const nombre = usr.nombre || usr.Nombre || "Usuario";
-  const rol = usr.rol || usr.Rol || "Colaborador";
-  const dep = usr.dependencia || usr.Dependencia || "-";
-  const reg = usr.regional || usr.Regional || "Regional Quinta";
+  const u = STATE.usuario;
+  document.getElementById("user-info-text").textContent = `${u.nombre || "Usuario"} — Rol: ${u.rol || "Colaborador"}`;
+  document.getElementById("user-dep-text").textContent = `Regional: ${u.regional || "-"} | Dependencia: ${u.dependencia || "-"}`;
 
-  document.getElementById("user-info-text").innerText = `${nombre} (${rol})`;
-  document.getElementById("user-dep-text").innerText = `${reg} — ${dep}`;
+  const esAdmin = esAdminOSuperAdmin(u.rol);
+  document.getElementById("flujo-admin").classList.toggle("hidden", !esAdmin);
+  document.getElementById("flujo-colaborador").classList.toggle("hidden", esAdmin);
 
-  construirMenuPorRol(rol);
-  refrescarVistasUsuarioLogueado();
-  notificar(`Bienvenido/a, ${nombre}`, "success");
+  if (esAdmin) {
+    STATE.regionalSeleccionada = "";
+    document.getElementById("select-regional-filtro").value = "";
+    document.getElementById("nivel-regionales").classList.remove("hidden");
+    document.getElementById("nivel-carpetas-regional").classList.add("hidden");
+    document.getElementById("nivel-configuracion").classList.add("hidden");
+  } else {
+    renderizarMisServicios();
+    poblarSelectorEnlacesColab();
+  }
+
+  refrescarIconos();
 }
 
 function cerrarSesion() {
   STATE.usuario = null;
+  STATE.regionalSeleccionada = "";
+  document.getElementById("login-dni").value = "";
+  document.getElementById("login-pass").value = "";
   document.getElementById("view-app").classList.add("hidden");
+  document.getElementById("view-cambiar-clave").classList.add("hidden");
   document.getElementById("header-actions").classList.add("hidden");
   document.getElementById("view-login").classList.remove("hidden");
-  document.getElementById("login-pass").value = "";
+  refrescarIconos();
 }
 
-function construirMenuPorRol(rol) {
-  const r = rol.toLowerCase();
-  const nav = document.getElementById("nav-tabs");
-  let tabs = [];
+// =========================================================================
+// FLUJO ADMIN / SUPERADMIN: REGIONALES -> 3 CARPETAS -> CONFIGURACIÓN
+// =========================================================================
+function confirmarSeleccionRegional() {
+  const sel = document.getElementById("select-regional-filtro");
+  const reg = String(sel?.value || "").trim();
+  if (!reg) {
+    notificar("Seleccioná una regional para continuar.", "warn");
+    return;
+  }
 
-  if (r === "administrador") {
-    tabs = [
-      { id: "tab-admin", icon: "landmark", label: "Gestión Central" },
-      { id: "tab-asistencias", icon: "folder-check", label: "Asistencias" },
-      { id: "tab-enlaces", icon: "qr-code", label: "Enlaces / QR" },
-      { id: "tab-cargar", icon: "file-plus-2", label: "Cargar Servicio" },
-      { id: "tab-config", icon: "settings", label: "Configuración" }
-    ];
-  } else if (r === "observador") {
-    tabs = [
-      { id: "tab-admin", icon: "landmark", label: "Consulta Regional" },
-      { id: "tab-asistencias", icon: "folder-check", label: "Asistencias" }
-    ];
+  STATE.regionalSeleccionada = reg;
+  document.getElementById("nivel-regionales").classList.add("hidden");
+  document.getElementById("nivel-configuracion").classList.add("hidden");
+  document.getElementById("nivel-carpetas-regional").classList.remove("hidden");
+  document.getElementById("titulo-regional-activa").textContent = reg.toUpperCase();
+
+  poblarFiltroDependenciasRegional();
+  abrirCarpetaRegional("servicios");
+}
+
+function volverARegionales() {
+  STATE.regionalSeleccionada = "";
+  document.getElementById("nivel-carpetas-regional").classList.add("hidden");
+  document.getElementById("nivel-configuracion").classList.add("hidden");
+  document.getElementById("nivel-regionales").classList.remove("hidden");
+  refrescarIconos();
+}
+
+function abrirCarpetaRegional(carpeta) {
+  STATE.carpetaActiva = carpeta;
+
+  document.querySelectorAll(".carpetas-grid .carpeta-btn").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.carpeta === carpeta);
+  });
+
+  document.getElementById("carpeta-servicios").classList.toggle("hidden", carpeta !== "servicios");
+  document.getElementById("carpeta-asistencias").classList.toggle("hidden", carpeta !== "asistencias");
+  document.getElementById("carpeta-qr").classList.toggle("hidden", carpeta !== "qr");
+
+  if (carpeta === "servicios") renderizarPanelAdmin();
+  if (carpeta === "asistencias") renderizarCarpetasAsistencias();
+  if (carpeta === "qr") poblarSelectorEnlaces();
+
+  refrescarIconos();
+}
+
+function abrirConfiguracionAdmin() {
+  document.getElementById("nivel-regionales").classList.add("hidden");
+  document.getElementById("nivel-carpetas-regional").classList.add("hidden");
+  document.getElementById("nivel-configuracion").classList.remove("hidden");
+  cargarInputsTarifas();
+  actualizarIndicadorMantenimiento();
+  renderizarTablaUsuarios();
+  renderizarTablaAuditoria();
+  refrescarIconos();
+}
+
+function volverDesdeConfiguracion() {
+  document.getElementById("nivel-configuracion").classList.add("hidden");
+  if (STATE.regionalSeleccionada) {
+    document.getElementById("nivel-carpetas-regional").classList.remove("hidden");
   } else {
-    tabs = [
-      { id: "tab-cargar", icon: "file-plus-2", label: "Nuevo Servicio" },
-      { id: "tab-mis-servicios", icon: "folder-kanban", label: "Mis Servicios" },
-      { id: "tab-enlaces", icon: "qr-code", label: "Asistencia / QR" }
-    ];
+    document.getElementById("nivel-regionales").classList.remove("hidden");
   }
-
-  nav.innerHTML = tabs.map((t, i) => `
-    <button class="nav-tab ${i === 0 ? "active" : ""}" onclick="seleccionarTab('${t.id}', this)">
-      <i data-lucide="${t.icon}" class="icon-sm"></i> ${t.label}
-    </button>
-  `).join("");
-
-  if (tabs.length > 0) {
-    seleccionarTab(tabs[0].id, nav.querySelector(".nav-tab"));
-  }
-  activarIconos();
+  refrescarIconos();
 }
 
-function seleccionarTab(tabId, btnEl) {
-  document.querySelectorAll(".tab-panel").forEach(p => p.classList.add("hidden"));
-  document.querySelectorAll(".nav-tab").forEach(b => b.classList.remove("active"));
-  document.getElementById(tabId).classList.remove("hidden");
-  if (btnEl) btnEl.classList.add("active");
-}
-
-function refrescarVistasUsuarioLogueado() {
-  const badgeMant = document.getElementById("badge-mantenimiento");
-  if (STATE.mantenimiento) badgeMant.classList.remove("hidden");
-  else badgeMant.classList.add("hidden");
-
-  recalcularTodo();
-  renderizarMisServicios();
-  renderizarPanelAdmin(true);
-  poblarSelectorEnlaces();
-  renderizarCarpetasAsistencias();
-  renderizarConfiguracionYUsuarios();
-  activarIconos();
-}
-
-// ============================================================================
-// FORMULARIO DE CARGA: DÍAS, HORARIOS, TURNOS Y AUTOCOMPLETADO
-// ============================================================================
+// =========================================================================
+// COLABORADOR: CARGA DE SERVICIO, CÁLCULO Y MIS SERVICIOS
+// =========================================================================
 function renderizarDiasHorario() {
-  const cantDias = parseInt(document.getElementById("srv-dias").value) || 1;
+  const cant = Number(document.getElementById("srv-dias")?.value || 1);
   const cont = document.getElementById("contenedor-dias-horario");
-  const hoy = new Date().toISOString().split("T")[0];
+  if (!cont) return;
 
+  const hoyIso = new Date().toISOString().slice(0, 10);
   let html = "";
-  for (let i = 1; i <= cantDias; i++) {
+  for (let d = 1; d <= cant; d++) {
+    const fechaPrev = document.getElementById(`dia-fecha-${d}`)?.value || hoyIso;
+    const iniPrev = document.getElementById(`dia-inicio-${d}`)?.value || "18:00";
+    const finPrev = document.getElementById(`dia-fin-${d}`)?.value || "22:00";
     html += `
       <div class="grid-3" style="background:#f8fafc; padding:10px; border-radius:8px; border:1px solid #e2e8f0; margin-bottom:8px;">
         <div class="form-group" style="margin:0;">
-          <label>Fecha Día ${i} *</label>
-          <input type="date" id="dia-fecha-${i}" value="${hoy}" onchange="recalcularTodo()" />
+          <label>Fecha Día ${d} *</label>
+          <input type="date" id="dia-fecha-${d}" value="${fechaPrev}" onchange="recalcularTodo()" required />
         </div>
         <div class="form-group" style="margin:0;">
-          <label>Hora Inicio Día ${i}</label>
-          <input type="time" id="dia-ini-${i}" value="22:00" onchange="recalcularTodo()" />
+          <label>Hora Inicio Día ${d}</label>
+          <input type="time" id="dia-inicio-${d}" value="${iniPrev}" onchange="recalcularTodo()" />
         </div>
         <div class="form-group" style="margin:0;">
-          <label>Hora Fin Día ${i}</label>
-          <input type="time" id="dia-fin-${i}" value="06:00" onchange="recalcularTodo()" />
+          <label>Hora Fin Día ${d}</label>
+          <input type="time" id="dia-fin-${d}" value="${finPrev}" onchange="recalcularTodo()" />
         </div>
       </div>
     `;
@@ -374,201 +491,134 @@ function renderizarDiasHorario() {
   recalcularTodo();
 }
 
-function calcularHorasEntre(hIni, hFin) {
-  if (!hIni || !hFin) return 4;
-  const [hi, mi] = hIni.split(":").map(Number);
-  const [hf, mf] = hFin.split(":").map(Number);
-  let minIni = hi * 60 + mi;
-  let minFin = hf * 60 + mf;
-  if (minFin <= minIni) minFin += 24 * 60;
-  return Math.max(1, Math.round(((minFin - minIni) / 60) * 10) / 10);
-}
-
 function cambiarContador(idInput, delta) {
-  const el = document.getElementById(idInput);
-  const actual = parseInt(el.value) || 0;
-  el.value = Math.max(0, actual + delta);
+  const inp = document.getElementById(idInput);
+  if (!inp) return;
+  const val = Math.max(0, (Number(inp.value) || 0) + delta);
+  inp.value = val;
   recalcularTodo();
 }
 
-function togglePagadorDistinto() {
-  const mismo = document.getElementById("chk-mismo-pagador").checked;
-  const bloque = document.getElementById("bloque-pagador-distinto");
-  if (mismo) {
-    bloque.classList.add("hidden");
-    sincronizarPagador();
-  } else {
-    bloque.classList.remove("hidden");
+function buscarPersonaPorDni(tipo) {
+  const dniInput = document.getElementById(tipo === "org" ? "org-dni" : "pag-dni");
+  const dni = String(dniInput?.value || "").replace(/\D/g, "").trim();
+  if (dni.length < 7) return;
+
+  const encontrado = STATE.padron.find(p => String(p.dni || "").replace(/\D/g, "").trim() === dni);
+  if (encontrado) {
+    if (tipo === "org") {
+      document.getElementById("org-nombre").value = encontrado.nombre || "";
+      sincronizarPagador();
+    } else {
+      document.getElementById("pag-nombre").value = encontrado.nombre || "";
+    }
+    actualizarVistaPrevia();
   }
-  actualizarVistaPrevia();
 }
 
 function sincronizarPagador() {
-  if (document.getElementById("chk-mismo-pagador").checked) {
+  const chk = document.getElementById("chk-mismo-pagador");
+  if (chk && chk.checked) {
     document.getElementById("pag-nombre").value = document.getElementById("org-nombre").value;
     document.getElementById("pag-cuil").value = document.getElementById("org-cuil").value;
   }
   actualizarVistaPrevia();
 }
 
-function buscarPersonaPorDni(tipo) {
-  const dniInput = document.getElementById(tipo === "org" ? "org-dni" : "pag-dni").value.replace(/\D/g, "").trim();
-  if (dniInput.length < 7) return;
-
-  const lista = tipo === "org" ? [...STATE.organizadores, ...STATE.pagadores] : [...STATE.pagadores, ...STATE.organizadores];
-  const hallado = lista.find(p => {
-    const d = String(p.dni || "").replace(/\D/g, "").trim();
-    const c = String(p.cuil || "").replace(/\D/g, "").trim();
-    return d === dniInput || (c.length === 11 && c.substring(2, 10).replace(/^0+/, "") === dniInput.replace(/^0+/, ""));
-  });
-
-  if (hallado) {
-    if (tipo === "org") {
-      document.getElementById("org-nombre").value = hallado.nombre || "";
-      document.getElementById("org-cuil").value = hallado.cuil || "";
-      sincronizarPagador();
-    } else {
-      document.getElementById("pag-nombre").value = hallado.nombre || "";
-      document.getElementById("pag-cuil").value = hallado.cuil || "";
-      actualizarVistaPrevia();
-    }
-    notificar("Datos completados desde agenda.", "info");
-  }
-}
-
-// ============================================================================
-// CÁLCULO FINANCIERO Y VISTA PREVIA EN TIEMPO REAL
-// ============================================================================
-function obtenerResumenCalculo() {
-  const cantDias = parseInt(document.getElementById("srv-dias").value) || 1;
-  let maxHorasDia = 0;
-  const detallesDias = [];
-
-  for (let i = 1; i <= cantDias; i++) {
-    const f = document.getElementById(`dia-fecha-${i}`)?.value || "";
-    const hi = document.getElementById(`dia-ini-${i}`)?.value || "22:00";
-    const hf = document.getElementById(`dia-fin-${i}`)?.value || "06:00";
-    const hrs = calcularHorasEntre(hi, hf);
-    if (hrs > maxHorasDia) maxHorasDia = hrs;
-    detallesDias.push({ dia: i, fecha: f, inicio: hi, fin: hf, horas: hrs });
-  }
-
-  const cardTriple = document.getElementById("card-turno-triple");
-  const cardDoble = document.getElementById("card-turno-doble");
-
-  if (maxHorasDia > 8) {
-    cardTriple.classList.remove("hidden");
-    cardDoble.classList.remove("hidden");
-  } else if (maxHorasDia > 4) {
-    cardTriple.classList.add("hidden");
-    cardDoble.classList.remove("hidden");
-    document.getElementById("jefe-triple").value = 0;
-    document.getElementById("sub-triple").value = 0;
-  } else {
-    cardTriple.classList.add("hidden");
-    cardDoble.classList.add("hidden");
-    document.getElementById("jefe-triple").value = 0;
-    document.getElementById("sub-triple").value = 0;
-    document.getElementById("jefe-doble").value = 0;
-    document.getElementById("sub-doble").value = 0;
-  }
-
-  const jTriple = parseInt(document.getElementById("jefe-triple").value) || 0;
-  const sTriple = parseInt(document.getElementById("sub-triple").value) || 0;
-  const jDoble  = parseInt(document.getElementById("jefe-doble").value) || 0;
-  const sDoble  = parseInt(document.getElementById("sub-doble").value) || 0;
-  const jSimple = parseInt(document.getElementById("jefe-simple").value) || 0;
-  const sSimple = parseInt(document.getElementById("sub-simple").value) || 0;
-
-  const totalJefes = jTriple + jDoble + jSimple;
-  const totalSubs  = sTriple + sDoble + sSimple;
-
-  const modulosJefe = (jTriple * 3) + (jDoble * 2) + (jSimple * 1);
-  const modulosSub  = (sTriple * 3) + (sDoble * 2) + (sSimple * 1);
-
-  const montoAdicionales = ((modulosJefe * STATE.tarifas.precio_jefe) + (modulosSub * STATE.tarifas.precio_sub)) * cantDias;
-
-  const cantMoviles = parseInt(document.getElementById("cant-moviles").value) || 0;
-  const kmMovil     = parseFloat(document.getElementById("km-movil").value) || 0;
-  const cantMotos   = parseInt(document.getElementById("cant-motos").value) || 0;
-  const kmMotos     = parseFloat(document.getElementById("km-motos").value) || 0;
-
-  const litrosGasoil = Math.round(((cantMoviles * kmMovil) / 10) * 100) / 100;
-  const litrosNafta  = Math.round(((cantMotos * kmMotos) / 25) * 100) / 100;
-
-  const montoCombustible = ((litrosGasoil * STATE.tarifas.precio_combustible) + (litrosNafta * STATE.tarifas.precio_nafta)) * cantDias;
-  const montoCanon       = ((cantMoviles + cantMotos) * STATE.tarifas.precio_canon_recurso) * cantDias;
-  const montoTotal       = montoAdicionales + montoCombustible + montoCanon;
-
-  return {
-    cantDias, maxHorasDia, detallesDias,
-    jTriple, sTriple, jDoble, sDoble, jSimple, sSimple,
-    totalJefes, totalSubs,
-    cantMoviles, kmMovil, litrosGasoil,
-    cantMotos, kmMotos, litrosNafta,
-    montoAdicionales, montoCombustible, montoCanon, montoTotal
-  };
-}
-
-function formatearMoneda(valor) {
-  return "$" + Number(valor || 0).toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function togglePagadorDistinto() {
+  const chk = document.getElementById("chk-mismo-pagador");
+  const bloque = document.getElementById("bloque-pagador-distinto");
+  if (!chk || !bloque) return;
+  bloque.classList.toggle("hidden", chk.checked);
+  if (chk.checked) sincronizarPagador();
+  actualizarVistaPrevia();
 }
 
 function recalcularTodo() {
-  const calc = obtenerResumenCalculo();
+  const cantDias = Number(document.getElementById("srv-dias")?.value || 1);
+  let horasTotales = 0;
+  let maxHorasDia = 4;
 
-  document.getElementById("resumen-horas-banner").innerHTML = `
-    <i data-lucide="clock" class="icon-sm"></i> Duración máxima por jornada: <b>${calc.maxHorasDia} hs</b> | Días: <b>${calc.cantDias}</b> | Total Efectivos: <b>${calc.totalJefes + calc.totalSubs}</b> (${calc.totalJefes} Jefes, ${calc.totalSubs} Subalternos)
-  `;
+  for (let d = 1; d <= cantDias; d++) {
+    const ini = document.getElementById(`dia-inicio-${d}`)?.value || "18:00";
+    const fin = document.getElementById(`dia-fin-${d}`)?.value || "22:00";
+    const h = calcularHorasTurno(ini, fin);
+    horasTotales += h;
+    if (h > maxHorasDia) maxHorasDia = h;
+  }
 
-  document.getElementById("monto-total-display").innerText = formatearMoneda(calc.montoTotal);
-  document.getElementById("monto-desglose-display").innerText =
-    `Adicionales: ${formatearMoneda(calc.montoAdicionales)} | Combustible: ${formatearMoneda(calc.montoCombustible)} | Canon Recursos: ${formatearMoneda(calc.montoCanon)}`;
+  const mostrarDoble = maxHorasDia >= 8;
+  const mostrarTriple = maxHorasDia >= 12;
+
+  document.getElementById("card-turno-doble")?.classList.toggle("hidden", !mostrarDoble);
+  document.getElementById("card-turno-triple")?.classList.toggle("hidden", !mostrarTriple);
+
+  const jt = Number(document.getElementById("jefe-triple")?.value || 0);
+  const st = Number(document.getElementById("sub-triple")?.value || 0);
+  const jd = Number(document.getElementById("jefe-doble")?.value || 0);
+  const sd = Number(document.getElementById("sub-doble")?.value || 0);
+  const js = Number(document.getElementById("jefe-simple")?.value || 0);
+  const ss = Number(document.getElementById("sub-simple")?.value || 0);
+
+  const modulosJefes = (jt * 3) + (jd * 2) + (js * 1);
+  const modulosSubs = (st * 3) + (sd * 2) + (ss * 1);
+
+  const montoAdicionales = ((modulosJefes * STATE.tarifas.precio_jefe) + (modulosSubs * STATE.tarifas.precio_sub)) * cantDias;
+
+  const cantMoviles = Number(document.getElementById("cant-moviles")?.value || 0);
+  const kmMovil = Number(document.getElementById("km-movil")?.value || 0);
+  const cantMotos = Number(document.getElementById("cant-motos")?.value || 0);
+  const kmMotos = Number(document.getElementById("km-motos")?.value || 0);
+
+  const litrosGasoil = (cantMoviles * kmMovil * 0.12) * cantDias;
+  const litrosNafta = (cantMotos * kmMotos * 0.05) * cantDias;
+  const montoCombustible = (litrosGasoil * STATE.tarifas.precio_gasoil) + (litrosNafta * STATE.tarifas.precio_nafta);
+  const montoCanon = ((cantMoviles + cantMotos) * STATE.tarifas.precio_canon) * cantDias;
+
+  const montoTotal = montoAdicionales + montoCombustible + montoCanon;
+
+  const banner = document.getElementById("resumen-horas-banner");
+  if (banner) {
+    banner.innerHTML = `<b>Duración estimada:</b> ${horasTotales} hs en ${cantDias} día(s) | <b>Módulos Jefes:</b> ${modulosJefes} | <b>Módulos Subalternos:</b> ${modulosSubs}`;
+  }
+
+  document.getElementById("monto-total-display").textContent = formatearMoneda(montoTotal);
+  document.getElementById("monto-desglose-display").textContent =
+    `Adicionales: ${formatearMoneda(montoAdicionales)} | Combustible: ${formatearMoneda(montoCombustible)} | Canon Recursos: ${formatearMoneda(montoCanon)}`;
 
   actualizarVistaPrevia();
-  activarIconos();
 }
 
 function actualizarVistaPrevia() {
-  const calc = obtenerResumenCalculo();
-  const tipo = document.getElementById("srv-tipo").value;
-  const predio = document.getElementById("srv-predio").value.trim() || "(Sin especificar)";
-  const org = document.getElementById("org-nombre").value.trim() || "(Sin especificar)";
-  const orgCuil = document.getElementById("org-cuil").value.trim() || "-";
-  const pag = document.getElementById("pag-nombre").value.trim() || org;
-  const pagCuil = document.getElementById("pag-cuil").value.trim() || orgCuil;
-  const dep = STATE.usuario ? (STATE.usuario.dependencia || STATE.usuario.Dependencia || "-") : "-";
-  const idPreview = generarIdServicioOficial(dep, calc.detallesDias[0]?.fecha);
+  const box = document.getElementById("vista-previa-expediente");
+  if (!box || !STATE.usuario) return;
 
-  const diasTxt = calc.detallesDias.map(d => `Día ${d.dia}: ${formatearFechaArg(d.fecha)} (${d.inicio} a ${d.fin})`).join(" | ");
+  const fecha1 = document.getElementById("dia-fecha-1")?.value || "";
+  const idPreview = generarIdServicio(STATE.usuario.regional, STATE.usuario.dependencia, fecha1 ? formatearFechaArg(fecha1) : "", 1);
+  const tipo = document.getElementById("srv-tipo")?.value || "-";
+  const predio = document.getElementById("srv-predio")?.value || "-";
+  const org = document.getElementById("org-nombre")?.value || "-";
 
-  document.getElementById("vista-previa-expediente").innerHTML = `
-    <b>VISTA PREVIA DEL EXPEDIENTE (${idPreview}):</b><br>
-    • <b>Dependencia Solicitante:</b> ${dep}<br>
-    • <b>Evento y Predio:</b> ${tipo} — <i>${predio}</i><br>
-    • <b>Cronograma:</b> ${diasTxt}<br>
-    • <b>Organizador:</b> ${org} (CUIL: ${orgCuil}) | <b>Pagador:</b> ${pag} (CUIL: ${pagCuil})<br>
-    • <b>Efectivos:</b> Triple (${calc.jTriple}J / ${calc.sTriple}S) · Doble (${calc.jDoble}J / ${calc.sDoble}S) · Simple (${calc.jSimple}J / ${calc.sSimple}S)<br>
-    • <b>Recursos:</b> ${calc.cantMoviles} Móviles (${calc.litrosGasoil} L) | ${calc.cantMotos} Motos (${calc.litrosNafta} L)<br>
-    • <b>Total Liquidación:</b> <b>${formatearMoneda(calc.montoTotal)}</b>
+  box.innerHTML = `
+    <b>Vista Previa del Expediente:</b> ID base <code>${escapeHtml(idPreview)}</code> |
+    <b>Dependencia:</b> ${escapeHtml(STATE.usuario.dependencia || "-")} |
+    <b>Evento:</b> ${escapeHtml(tipo)} | <b>Predio:</b> ${escapeHtml(predio)} | <b>Organizador:</b> ${escapeHtml(org)}
   `;
 }
 
-// ============================================================================
-// ENVÍO DE SOLICITUD CON ADJUNTOS EN BASE64
-// ============================================================================
 function leerArchivoBase64(inputId) {
-  return new Promise(resolve => {
-    const input = document.getElementById(inputId);
-    if (!input || !input.files || input.files.length === 0) {
+  return new Promise((resolve) => {
+    const inp = document.getElementById(inputId);
+    if (!inp || !inp.files || !inp.files[0]) {
       resolve({ b64: "", nombre: "", tipo: "" });
       return;
     }
-    const file = input.files[0];
+    const file = inp.files[0];
     const reader = new FileReader();
     reader.onload = () => {
-      const res = reader.result.split(",")[1] || "";
-      resolve({ b64: res, nombre: file.name, tipo: file.type });
+      const res = String(reader.result || "");
+      const base64 = res.includes(",") ? res.split(",")[1] : res;
+      resolve({ b64: base64, nombre: file.name, tipo: file.type });
     };
     reader.onerror = () => resolve({ b64: "", nombre: "", tipo: "" });
     reader.readAsDataURL(file);
@@ -576,529 +626,430 @@ function leerArchivoBase64(inputId) {
 }
 
 async function enviarSolicitudServicio() {
+  const u = STATE.usuario;
+  if (!u || esAdminOSuperAdmin(u.rol)) {
+    notificar("La carga de servicios corresponde exclusivamente a Colaboradores.", "warn");
+    return;
+  }
+
+  const tipoEvento = document.getElementById("srv-tipo").value.trim();
   const predio = document.getElementById("srv-predio").value.trim();
-  const org = document.getElementById("org-nombre").value.trim();
+  const orgNombre = document.getElementById("org-nombre").value.trim();
   const orgCuil = document.getElementById("org-cuil").value.replace(/\D/g, "").trim();
-  const pag = document.getElementById("pag-nombre").value.trim() || org;
-  const pagCuil = document.getElementById("pag-cuil").value.replace(/\D/g, "").trim() || orgCuil;
-  const calc = obtenerResumenCalculo();
+  const mismoPag = document.getElementById("chk-mismo-pagador").checked;
+  const pagNombre = mismoPag ? orgNombre : document.getElementById("pag-nombre").value.trim();
+  const pagCuil = mismoPag ? orgCuil : document.getElementById("pag-cuil").value.replace(/\D/g, "").trim();
 
-  if (!predio || !org || orgCuil.length !== 11) {
-    notificar("Completá Predio, Organizador y un CUIL válido de 11 dígitos.", "warn");
-    return;
-  }
-  if (calc.totalJefes + calc.totalSubs === 0) {
-    notificar("Debés asignar al menos 1 efectivo policial.", "warn");
+  if (!predio || !orgNombre || orgCuil.length !== 11 || !pagNombre || pagCuil.length !== 11) {
+    notificar("Completá Predio, Organizador, Pagador y CUIL/CUIT de 11 dígitos.", "err");
     return;
   }
 
-  mostrarLoader("Subiendo documentación y registrando solicitud...");
-  try {
-    const adjHab = await leerArchivoBase64("file-hab");
-    const adjComp = await leerArchivoBase64("file-comp");
-    const adjCont = await leerArchivoBase64("file-cont");
+  const jt = Number(document.getElementById("jefe-triple")?.value || 0);
+  const st = Number(document.getElementById("sub-triple")?.value || 0);
+  const jd = Number(document.getElementById("jefe-doble")?.value || 0);
+  const sd = Number(document.getElementById("sub-doble")?.value || 0);
+  const js = Number(document.getElementById("jefe-simple")?.value || 0);
+  const ss = Number(document.getElementById("sub-simple")?.value || 0);
 
-    const dep = STATE.usuario.dependencia || STATE.usuario.Dependencia || "";
-    const reg = STATE.usuario.regional || STATE.usuario.Regional || "Regional Quinta";
-    const tipo = document.getElementById("srv-tipo").value;
-    const obs = document.getElementById("srv-obs").value.trim();
+  const totalJefes = jt + jd + js;
+  const totalSubs = st + sd + ss;
+  if (totalJefes + totalSubs === 0) {
+    notificar("Cargá al menos un efectivo (Jefe o Subalterno).", "err");
+    return;
+  }
 
-    const baseId = generarIdServicioOficial(dep, calc.detallesDias[0]?.fecha);
+  mostrarLoader("Adjuntando documentación y enviando solicitud...");
 
-    for (let idx = 0; idx < calc.detallesDias.length; idx++) {
-      const d = calc.detallesDias[idx];
-      const idDia = calc.cantDias > 1 ? `${baseId}_D${d.dia}` : baseId;
+  const [hab, comp, cont] = await Promise.all([
+    leerArchivoBase64("file-hab"),
+    leerArchivoBase64("file-comp"),
+    leerArchivoBase64("file-cont")
+  ]);
 
-      const payload = {
-        action: "crear_servicio",
-        id_servicio: idDia,
-        regional: reg,
-        dependencia: dep,
-        fecha_evento: formatearFechaArg(d.fecha),
-        tipo_evento: tipo,
-        organizador: org,
-        cuil_organizador: orgCuil,
-        ubicacion_predio: predio,
-        horario: `${d.inicio} a ${d.fin}`,
-        horas: d.horas,
-        modulos: d.horas > 8 ? 3 : (d.horas > 4 ? 2 : 1),
-        cant_jefes: calc.totalJefes,
-        cant_subalternos: calc.totalSubs,
-        jefes_simples: calc.jSimple,
-        subalternos_simples: calc.sSimple,
-        jefes_dobles: calc.jDoble,
-        subalternos_dobles: calc.sDoble,
-        jefes_triples: calc.jTriple,
-        subalternos_triples: calc.sTriple,
-        cant_moviles: calc.cantMoviles,
-        km_movil: calc.kmMovil,
-        litros_combustible: calc.litrosGasoil,
-        cant_motos: calc.cantMotos,
-        km_motos: calc.kmMotos,
-        litros_nafta: calc.litrosNafta,
-        monto_canon_recursos: Math.round((calc.montoCanon / calc.cantDias) * 100) / 100,
-        monto_adicionales: Math.round((calc.montoAdicionales / calc.cantDias) * 100) / 100,
-        monto_combustible: Math.round((calc.montoCombustible / calc.cantDias) * 100) / 100,
-        monto_total: Math.round((calc.montoTotal / calc.cantDias) * 100) / 100,
-        pagador: pag,
-        cuil_pagador: pagCuil,
-        observaciones: obs,
-        estado_central: "🟡 Pendiente",
-        archivo_hab_b64: idx === 0 ? adjHab.b64 : "",
-        archivo_hab_nombre: adjHab.nombre,
-        archivo_hab_tipo: adjHab.tipo,
-        archivo_comp_b64: idx === 0 ? adjComp.b64 : "",
-        archivo_comp_nombre: adjComp.nombre,
-        archivo_comp_tipo: adjComp.tipo,
-        archivo_cont_b64: idx === 0 ? adjCont.b64 : "",
-        archivo_cont_nombre: adjCont.nombre,
-        archivo_cont_tipo: adjCont.tipo
-      };
+  const cantDias = Number(document.getElementById("srv-dias").value || 1);
+  const cantMoviles = Number(document.getElementById("cant-moviles").value || 0);
+  const kmMovil = Number(document.getElementById("km-movil").value || 0);
+  const cantMotos = Number(document.getElementById("cant-motos").value || 0);
+  const kmMotos = Number(document.getElementById("km-motos").value || 0);
+  const obs = document.getElementById("srv-obs").value.trim();
 
-      await apiPost(payload);
-    }
+  let guardadosOk = 0;
 
-    await apiPost({
-      action: "registrar_auditoria",
-      usuario: STATE.usuario.nombre || STATE.usuario.Nombre,
-      accion: "Nueva Solicitud Web",
-      detalle: `Expediente ${baseId} (${tipo} - ${predio})`
+  for (let d = 1; d <= cantDias; d++) {
+    const fechaIso = document.getElementById(`dia-fecha-${d}`).value;
+    const fechaArg = formatearFechaArg(fechaIso);
+    const ini = document.getElementById(`dia-inicio-${d}`).value;
+    const fin = document.getElementById(`dia-fin-${d}`).value;
+    const horarioTxt = `${ini} a ${fin}`;
+    const horasDia = calcularHorasTurno(ini, fin);
+
+    const correlativo = STATE.servicios.length + d;
+    const idBase = generarIdServicio(u.regional, u.dependencia, fechaArg, correlativo);
+    const idDia = cantDias > 1 ? `${idBase}_D${d}` : idBase;
+
+    const modulosJefes = (jt * 3) + (jd * 2) + (js * 1);
+    const modulosSubs = (st * 3) + (sd * 2) + (ss * 1);
+    const montoAdic = (modulosJefes * STATE.tarifas.precio_jefe) + (modulosSubs * STATE.tarifas.precio_sub);
+    const litrosGasoil = cantMoviles * kmMovil * 0.12;
+    const litrosNafta = cantMotos * kmMotos * 0.05;
+    const montoComb = (litrosGasoil * STATE.tarifas.precio_gasoil) + (litrosNafta * STATE.tarifas.precio_nafta);
+    const montoCanon = (cantMoviles + cantMotos) * STATE.tarifas.precio_canon;
+    const montoTotal = montoAdic + montoComb + montoCanon;
+
+    const modulosPredom = jt + st > 0 ? 3 : (jd + sd > 0 ? 2 : 1);
+
+    const resp = await llamarGasPost({
+      action: "crear_servicio",
+      id_servicio: idDia,
+      regional: u.regional || "Regional Quinta",
+      dependencia: u.dependencia || "",
+      fecha_evento: fechaArg,
+      tipo_evento: tipoEvento,
+      organizador: orgNombre,
+      cuil_organizador: orgCuil,
+      ubicacion_predio: predio,
+      horario: horarioTxt,
+      horas: horasDia,
+      modulos: modulosPredom,
+      cant_jefes: totalJefes,
+      cant_subalternos: totalSubs,
+      cant_moviles: cantMoviles,
+      km_movil: kmMovil,
+      precio_litro_combustible: STATE.tarifas.precio_gasoil,
+      litros_combustible: litrosGasoil,
+      cant_motos: cantMotos,
+      km_motos: kmMotos,
+      precio_litro_nafta: STATE.tarifas.precio_nafta,
+      litros_nafta: litrosNafta,
+      precio_canon_recurso: STATE.tarifas.precio_canon,
+      monto_canon_recursos: montoCanon,
+      monto_adicionales: montoAdic,
+      monto_combustible: montoComb,
+      monto_total: montoTotal,
+      jefes_simples: js,
+      subalternos_simples: ss,
+      jefes_dobles: jd,
+      subalternos_dobles: sd,
+      jefes_triples: jt,
+      subalternos_triples: st,
+      pagador: pagNombre,
+      cuil_pagador: pagCuil,
+      observaciones: obs,
+      estado_central: "🟡 Pendiente",
+      archivo_hab_b64: hab.b64,
+      archivo_hab_nombre: hab.nombre,
+      archivo_hab_tipo: hab.tipo,
+      archivo_comp_b64: comp.b64,
+      archivo_comp_nombre: comp.nombre,
+      archivo_comp_tipo: comp.tipo,
+      archivo_cont_b64: cont.b64,
+      archivo_cont_nombre: cont.nombre,
+      archivo_cont_tipo: cont.tipo
     });
 
-    notificar(`Solicitud ${baseId} enviada correctamente.`, "success");
-    await recargarTodo();
-  } catch (err) {
-    console.error(err);
-    notificar("Error al enviar la solicitud.", "error");
-  } finally {
-    ocultarLoader();
+    if (resp && resp.status === "success") {
+      guardadosOk++;
+    }
+  }
+
+  await llamarGasPost({
+    action: "registrar_auditoria",
+    usuario: `${u.nombre || u.dni} (${u.rol})`,
+    accion: "CREAR_SERVICIO",
+    detalle: `Cargó ${guardadosOk} expediente(s) para ${tipoEvento} en ${predio}`
+  });
+
+  await cargarDatosIniciales(true);
+  ocultarLoader();
+
+  if (guardadosOk > 0) {
+    notificar(`Solicitud enviada (${guardadosOk} expediente/s).`, "ok");
+    cambiarTabColab("mis-servicios");
+  } else {
+    notificar("No se pudo guardar la solicitud.", "err");
   }
 }
 
-// ============================================================================
-// TARJETAS COMPACTAS DESPLEGABLES Y PAGINACIÓN (MIS SERVICIOS Y ADMIN)
-// ============================================================================
-function renderizarPaginacion(contenedorId, totalItems, paginaActual, callbackNombre) {
-  const cont = document.getElementById(contenedorId);
-  const totalPaginas = Math.max(1, Math.ceil(totalItems / ITEMS_POR_PAGINA));
-  if (totalPaginas <= 1) {
-    cont.innerHTML = "";
-    return;
-  }
-  cont.innerHTML = `
-    <button class="btn btn-outline" style="padding:5px 10px; font-size:0.78rem;" ${paginaActual <= 1 ? "disabled" : ""} onclick="${callbackNombre}(${paginaActual - 1})">
-      ← Anterior
-    </button>
-    <span class="page-info">Página ${paginaActual} de ${totalPaginas} (${totalItems} registros)</span>
-    <button class="btn btn-outline" style="padding:5px 10px; font-size:0.78rem;" ${paginaActual >= totalPaginas ? "disabled" : ""} onclick="${callbackNombre}(${paginaActual + 1})">
-      Siguiente →
-    </button>
-  `;
-}
+function cambiarTabColab(tab) {
+  document.querySelectorAll("#nav-tabs-colab .tab-btn").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.tab === tab);
+  });
+  document.getElementById("colab-tab-cargar").classList.toggle("hidden", tab !== "cargar");
+  document.getElementById("colab-tab-mis-servicios").classList.toggle("hidden", tab !== "mis-servicios");
+  document.getElementById("colab-tab-enlaces-colab").classList.toggle("hidden", tab !== "enlaces-colab");
 
-function cambiarPaginaMisServicios(nuevaPag) {
-  paginaMisServicios = nuevaPag;
-  renderizarMisServicios();
-}
-
-function cambiarPaginaAdmin(nuevaPag) {
-  paginaAdmin = nuevaPag;
-  renderizarPanelAdmin(false);
-}
-
-function cambiarPaginaAsistencias(nuevaPag) {
-  paginaAsistencias = nuevaPag;
-  renderizarCarpetasAsistencias();
-}
-
-function toggleAcordeon(elHeader) {
-  const item = elHeader.closest(".accordion-item");
-  item.classList.toggle("open");
-}
-
-function tarjetaAcordeonServicioHTML(s, mostrarControlesAdmin) {
-  const id = s["ID Servicio"] || "-";
-  const estado = s["Estado Central"] || "🟡 Pendiente";
-  const claseEst = estado.includes("Aprobado") ? "est-aprobado" : (estado.includes("Rechazado") ? "est-rechazado" : "est-pendiente");
-  const monto = formatearMoneda(parseFloat(String(s["Monto Total"] || "0").replace(/[^0-9.-]/g, "")) || 0);
-
-  const linksAdj = [];
-  if (s["Enlace Habilitación"]) linksAdj.push(`<a href="${s["Enlace Habilitación"]}" target="_blank" class="btn btn-outline" style="padding:4px 8px; font-size:0.75rem;"><i data-lucide="file-text" class="icon-xs"></i> Habilitación</a>`);
-  if (s["Enlace Comprobante"]) linksAdj.push(`<a href="${s["Enlace Comprobante"]}" target="_blank" class="btn btn-outline" style="padding:4px 8px; font-size:0.75rem;"><i data-lucide="receipt" class="icon-xs"></i> Comprobante</a>`);
-  if (s["Enlace Contrato"]) linksAdj.push(`<a href="${s["Enlace Contrato"]}" target="_blank" class="btn btn-outline" style="padding:4px 8px; font-size:0.75rem;"><i data-lucide="file-check" class="icon-xs"></i> Contrato</a>`);
-
-  const botonesAccion = mostrarControlesAdmin ? `
-    <button class="btn btn-success" style="padding:6px 12px; font-size:0.8rem;" onclick="cambiarEstadoAdmin('${id}', 'aprobar_servicio')">
-      <i data-lucide="check" class="icon-xs"></i> Aprobar
-    </button>
-    <button class="btn btn-danger" style="padding:6px 12px; font-size:0.8rem;" onclick="cambiarEstadoAdmin('${id}', 'rechazar_servicio')">
-      <i data-lucide="x" class="icon-xs"></i> Rechazar
-    </button>
-    <button class="btn btn-primary" style="padding:6px 12px; font-size:0.8rem;" onclick="descargarPdfLiquidacion('${id}')">
-      <i data-lucide="download" class="icon-xs"></i> PDF Liquidación
-    </button>
-  ` : `
-    <button class="btn btn-primary" style="padding:6px 12px; font-size:0.8rem;" onclick="descargarPdfLiquidacion('${id}')">
-      <i data-lucide="download" class="icon-xs"></i> Descargar PDF
-    </button>
-  `;
-
-  return `
-    <div class="accordion-item ${claseEst}">
-      <div class="accordion-header" onclick="toggleAcordeon(this)">
-        <div class="accordion-main-info">
-          <div class="accordion-top-line">
-            <span class="accordion-id">${id}</span>
-            <span class="accordion-dep">${s["Dependencia"] || "-"}</span>
-            <span style="font-weight:600; font-size:0.82rem; color:#1e293b;">${s["Tipo de Evento"] || "-"}</span>
-          </div>
-          <div class="accordion-sub-line">
-            📅 ${formatearFechaArg(s["Fecha Evento"] || "-")} (${s["Horario"] || "-"}) · 📍 ${s["Ubicación Predio"] || "-"} · 👤 ${s["Organizador"] || "-"}
-          </div>
-        </div>
-        <div class="accordion-right">
-          <div>
-            <div style="font-weight:700; font-size:0.78rem;">${estado}</div>
-            <div style="font-weight:800; color:#1e7e34; font-size:0.9rem;">${monto}</div>
-          </div>
-          <i data-lucide="chevron-down" class="icon-sm chevron-icon"></i>
-        </div>
-      </div>
-
-      <div class="accordion-body">
-        <div class="grid-2" style="font-size:0.82rem; color:#334155; margin-bottom:8px;">
-          <div>
-            <b>Organizador:</b> ${s["Organizador"] || "-"} (CUIL: ${s["CUIL Organizador"] || "-"})<br>
-            <b>Pagador:</b> ${s["Pagador"] || "-"} (CUIL: ${s["CUIL Pagador"] || "-"})<br>
-            <b>Observaciones:</b> ${s["Observaciones"] || "Sin observaciones"}
-          </div>
-          <div>
-            <b>Efectivos:</b> ${s["Cant Jefes"] || 0} Jefes / ${s["Cant Subalternos"] || 0} Subalternos<br>
-            <b>Recursos:</b> ${s["Cant Moviles"] || 0} Móviles (${s["Litros Combustible"] || 0} L) | ${s["Cant Motos"] || 0} Motos (${s["Litros Nafta"] || 0} L)<br>
-            <b>Desglose:</b> Adic. $${s["Monto Adicionales"] || 0} | Comb. $${s["Monto Combustible"] || 0} | Canon $${s["Monto Canon Recursos"] || 0}
-          </div>
-        </div>
-        <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; padding-top:8px; border-top:1px solid #e2e8f0;">
-          ${linksAdj.join("")}
-          ${botonesAccion}
-        </div>
-      </div>
-    </div>
-  `;
+  if (tab === "mis-servicios") renderizarMisServicios();
+  if (tab === "enlaces-colab") poblarSelectorEnlacesColab();
+  refrescarIconos();
 }
 
 function renderizarMisServicios() {
-  const cont = document.getElementById("lista-mis-servicios");
-  if (!STATE.usuario) return;
-
-  const miDep = String(STATE.usuario.dependencia || STATE.usuario.Dependencia || "").trim().toLowerCase();
-  const filtro = (document.getElementById("filtro-mis-servicios")?.value || "").toLowerCase();
-
-  const propios = STATE.servicios.filter(s => {
-    const depSrv = String(s["Dependencia"] || "").trim().toLowerCase();
-    const texto = `${s["ID Servicio"]} ${s["Tipo de Evento"]} ${s["Organizador"]} ${s["Ubicación Predio"]}`.toLowerCase();
-    return depSrv === miDep && texto.includes(filtro);
-  }).reverse();
-
-  if (propios.length === 0) {
-    cont.innerHTML = `<p style="color:#64748b; text-align:center; padding:16px;">No hay servicios registrados en tu dependencia.</p>`;
-    document.getElementById("paginacion-mis-servicios").innerHTML = "";
-    return;
-  }
-
-  const inicio = (paginaMisServicios - 1) * ITEMS_POR_PAGINA;
-  const paginaItems = propios.slice(inicio, inicio + ITEMS_POR_PAGINA);
-
-  cont.innerHTML = paginaItems.map(s => tarjetaAcordeonServicioHTML(s, false)).join("");
-  renderizarPaginacion("paginacion-mis-servicios", propios.length, paginaMisServicios, "cambiarPaginaMisServicios");
-  activarIconos();
-}
-
-function animarNumeroKPI(elId, valorFinal, esMoneda = false) {
-  const el = document.getElementById(elId);
-  if (!el) return;
-  const duracion = 450;
-  const pasos = 20;
-  let actual = 0;
-  const incremento = valorFinal / pasos;
-  const timer = setInterval(() => {
-    actual += incremento;
-    if (actual >= valorFinal) {
-      actual = valorFinal;
-      clearInterval(timer);
-    }
-    el.innerText = esMoneda ? formatearMoneda(actual) : Math.round(actual);
-  }, duracion / pasos);
-}
-
-function renderizarPanelAdmin(animarKpis = false) {
-  const cont = document.getElementById("admin-lista-servicios");
-  if (!STATE.usuario) return;
-
-  const rol = String(STATE.usuario.rol || STATE.usuario.Rol || "").toLowerCase();
-  const esAdmin = rol === "administrador";
-
-  const selDep = document.getElementById("admin-filtro-dep");
-  const valorActualDep = selDep.value || "TODAS";
-  const deps = new Set();
-  STATE.servicios.forEach(s => { if (s["Dependencia"]) deps.add(s["Dependencia"]); });
-  selDep.innerHTML = `<option value="TODAS">Todas las Dependencias (Vista Regional)</option>` +
-    Array.from(deps).sort().map(d => `<option value="${d}">${d}</option>`).join("");
-  selDep.value = Array.from(deps).includes(valorActualDep) ? valorActualDep : "TODAS";
-
-  const total = STATE.servicios.length;
-  const pend = STATE.servicios.filter(s => String(s["Estado Central"]).includes("Pendiente")).length;
-  const aprob = STATE.servicios.filter(s => String(s["Estado Central"]).includes("Aprobado")).length;
-  const rec = STATE.servicios
-    .filter(s => String(s["Estado Central"]).includes("Aprobado"))
-    .reduce((acc, s) => acc + (parseFloat(String(s["Monto Total"] || "0").replace(/[^0-9.-]/g, "")) || 0), 0);
-
-  if (animarKpis) {
-    animarNumeroKPI("kpi-total", total, false);
-    animarNumeroKPI("kpi-pendientes", pend, false);
-    animarNumeroKPI("kpi-aprobados", aprob, false);
-    animarNumeroKPI("kpi-recaudacion", rec, true);
-  } else {
-    document.getElementById("kpi-total").innerText = total;
-    document.getElementById("kpi-pendientes").innerText = pend;
-    document.getElementById("kpi-aprobados").innerText = aprob;
-    document.getElementById("kpi-recaudacion").innerText = formatearMoneda(rec);
-  }
-
-  const fDep = selDep.value;
-  const fEst = document.getElementById("admin-filtro-estado").value;
-  const fTxt = (document.getElementById("admin-filtro-texto").value || "").toLowerCase();
+  const dep = String(STATE.usuario?.dependencia || "").trim().toLowerCase();
+  const q = String(document.getElementById("filtro-mis-servicios")?.value || "").trim().toLowerCase();
 
   const filtrados = STATE.servicios.filter(s => {
-    if (fDep !== "TODAS" && s["Dependencia"] !== fDep) return false;
-    if (fEst !== "TODOS" && !String(s["Estado Central"] || "").includes(fEst)) return false;
-    const blob = `${s["ID Servicio"]} ${s["Dependencia"]} ${s["Tipo de Evento"]} ${s["Organizador"]} ${s["Ubicación Predio"]}`.toLowerCase();
-    return blob.includes(fTxt);
-  }).reverse();
-
-  document.getElementById("contador-resultados-admin").innerText = `${filtrados.length} expedientes encontrados`;
-
-  if (filtrados.length === 0) {
-    cont.innerHTML = `<p style="color:#64748b; text-align:center; padding:16px;">No hay expedientes con los filtros seleccionados.</p>`;
-    document.getElementById("paginacion-admin").innerHTML = "";
-    return;
-  }
-
-  const inicio = (paginaAdmin - 1) * ITEMS_POR_PAGINA;
-  const paginaItems = filtrados.slice(inicio, inicio + ITEMS_POR_PAGINA);
-
-  cont.innerHTML = paginaItems.map(s => tarjetaAcordeonServicioHTML(s, esAdmin)).join("");
-  renderizarPaginacion("paginacion-admin", filtrados.length, paginaAdmin, "cambiarPaginaAdmin");
-  activarIconos();
-}
-
-async function cambiarEstadoAdmin(idServicio, accion) {
-  if (!confirm(`¿Confirmás ${accion === "aprobar_servicio" ? "APROBAR" : "RECHAZAR"} el expediente ${idServicio}?`)) return;
-  mostrarLoader("Actualizando estado...");
-  const res = await apiPost({ action: accion, id_servicio: idServicio });
-  if (res.status === "success") {
-    await apiPost({
-      action: "registrar_auditoria",
-      usuario: STATE.usuario.nombre || STATE.usuario.Nombre,
-      accion: accion === "aprobar_servicio" ? "Aprobación Central" : "Rechazo Central",
-      detalle: `Expediente ${idServicio}`
-    });
-    notificar(`Expediente ${idServicio} actualizado.`, "success");
-    await recargarTodo();
-  } else {
-    ocultarLoader();
-    notificar("Error: " + res.message, "error");
-  }
-}
-
-// ============================================================================
-// ENLACES DE ASISTENCIA DIGITAL Y WHATSAPP (CON SELECTOR DE EVENTO)
-// ============================================================================
-function poblarSelectorEnlaces() {
-  const sel = document.getElementById("select-servicio-enlace");
-  if (!sel || !STATE.usuario) return;
-
-  const rol = String(STATE.usuario.rol || STATE.usuario.Rol || "").toLowerCase();
-  const miDep = String(STATE.usuario.dependencia || STATE.usuario.Dependencia || "").trim().toLowerCase();
-  const filtroTxt = (document.getElementById("filtro-select-enlace")?.value || "").toLowerCase();
-
-  const aprobados = STATE.servicios.filter(s => {
-    const esAprob = String(s["Estado Central"] || "").includes("Aprobado");
-    if (!esAprob) return false;
-    if (rol !== "administrador" && String(s["Dependencia"] || "").trim().toLowerCase() !== miDep) return false;
-    const blob = `${s["ID Servicio"]} ${s["Tipo de Evento"]} ${s["Ubicación Predio"]} ${s["Dependencia"]}`.toLowerCase();
-    return blob.includes(filtroTxt);
-  }).reverse();
-
-  if (aprobados.length === 0) {
-    sel.innerHTML = `<option value="">-- No hay servicios aprobados disponibles --</option>`;
-    document.getElementById("contenedor-enlace-seleccionado").innerHTML =
-      `<p style="color:#64748b; text-align:center; padding:16px;">No se encontraron servicios aprobados.</p>`;
-    return;
-  }
-
-  const prevVal = sel.value;
-  sel.innerHTML = aprobados.map(s => {
-    const id = s["ID Servicio"];
-    return `<option value="${id}">${id} — ${s["Tipo de Evento"]} (${formatearFechaArg(s["Fecha Evento"])}) [${s["Dependencia"]}]</option>`;
-  }).join("");
-
-  if (aprobados.some(s => s["ID Servicio"] === prevVal)) {
-    sel.value = prevVal;
-  }
-  mostrarTarjetaEnlaceSeleccionado();
-}
-
-function mostrarTarjetaEnlaceSeleccionado() {
-  const sel = document.getElementById("select-servicio-enlace");
-  const cont = document.getElementById("contenedor-enlace-seleccionado");
-  const id = sel?.value;
-  if (!id) {
-    cont.innerHTML = "";
-    return;
-  }
-
-  const s = STATE.servicios.find(item => item["ID Servicio"] === id);
-  if (!s) return;
-
-  const urlAsist = s["Enlace Asistencia"] || `${URL_APPS_SCRIPT}?id_servicio=${encodeURIComponent(id)}`;
-  const qrImg = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(urlAsist)}`;
-  const msgWa = encodeURIComponent(`👮‍♂️ *POLICÍA DE LA RIOJA - ASISTENCIA DIGITAL*\nServicio: *${id}* (${s["Tipo de Evento"]})\nPredio: ${s["Ubicación Predio"]}\nFecha: ${formatearFechaArg(s["Fecha Evento"])} (${s["Horario"]})\n\n📲 Registrá tu asistencia y firma aquí:\n${urlAsist}`);
-
-  cont.innerHTML = `
-    <div class="card anim-fade-in" style="background:#f8fafc; border-left:5px solid #002060; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:16px;">
-      <div style="flex:1; min-width:240px;">
-        <div style="font-size:1.05rem; font-weight:800; color:#002060;">${id} — ${s["Tipo de Evento"]}</div>
-        <div style="font-size:0.85rem; color:#334155; margin:6px 0;">
-          🏛️ <b>Dependencia:</b> ${s["Dependencia"] || "-"}<br>
-          📍 <b>Predio:</b> ${s["Ubicación Predio"] || "-"}<br>
-          📅 <b>Fecha y Horario:</b> ${formatearFechaArg(s["Fecha Evento"])} (${s["Horario"] || "-"})<br>
-          👮‍♂️ <b>Dotación:</b> ${s["Cant Jefes"] || 0} Jefes / ${s["Cant Subalternos"] || 0} Subalternos
-        </div>
-        <div style="background:#ffffff; border:1px solid #cbd5e1; border-radius:6px; padding:6px 10px; font-size:0.75rem; color:#475569; word-break:break-all; margin:8px 0;">
-          ${urlAsist}
-        </div>
-        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
-          <a href="https://wa.me/?text=${msgWa}" target="_blank" class="btn btn-whatsapp">
-            <i data-lucide="share-2" class="icon-sm"></i> Enviar por WhatsApp
-          </a>
-          <button class="btn btn-primary" onclick="navigator.clipboard.writeText('${urlAsist}'); notificar('Enlace copiado al portapapeles.', 'success');">
-            <i data-lucide="copy" class="icon-sm"></i> Copiar Enlace
-          </button>
-          <a href="${urlAsist}" target="_blank" class="btn btn-outline">
-            <i data-lucide="external-link" class="icon-sm"></i> Abrir Planilla
-          </a>
-        </div>
-      </div>
-      <div style="text-align:center; background:#ffffff; padding:12px; border-radius:12px; border:1px solid #cbd5e1; box-shadow:0 2px 8px rgba(0,0,0,0.05);">
-        <img src="${qrImg}" alt="QR Asistencia" style="width:155px; height:155px; display:block;" />
-        <div style="font-size:0.75rem; font-weight:700; color:#002060; margin-top:6px;">ESCANEAR PARA FICHAR</div>
-      </div>
-    </div>
-  `;
-  activarIconos();
-}
-
-// ============================================================================
-// ASISTENCIAS AGRUPADAS POR EXPEDIENTE (CARPETAS DESPLEGABLES)
-// ============================================================================
-function obtenerNombreEfectivo(reg) {
-  return reg["Apellido y Nombre"] || reg["Nombre y Apellido"] || reg["Nombre"] || reg["Efectivo"] || "-";
-}
-
-function renderizarCarpetasAsistencias() {
-  const cont = document.getElementById("lista-carpetas-asistencias");
-  if (!cont) return;
-
-  const filtro = (document.getElementById("filtro-carpeta-asistencia")?.value || "").toLowerCase();
-
-  // Agrupar registros de asistencia por ID Servicio
-  const grupos = {};
-  STATE.asistencia.forEach(reg => {
-    const id = String(reg["ID Servicio"] || "SIN-ID").trim();
-    if (!grupos[id]) grupos[id] = [];
-    grupos[id].push(reg);
+    const dFila = String(s["Dependencia"] || "").trim().toLowerCase();
+    if (dFila !== dep) return false;
+    if (!q) return true;
+    return JSON.stringify(s).toLowerCase().includes(q);
   });
 
-  // Ordenar expedientes (los más recientes primero según el orden en la planilla)
-  const listaIds = Object.keys(grupos).reverse().filter(id => {
-    const srv = STATE.servicios.find(s => String(s["ID Servicio"] || "").trim() === id) || {};
-    const nombresEfectivos = grupos[id].map(r => `${obtenerNombreEfectivo(r)} ${r["DNI"]}`).join(" ");
-    const blob = `${id} ${srv["Dependencia"] || ""} ${srv["Tipo de Evento"] || ""} ${srv["Ubicación Predio"] || ""} ${nombresEfectivos}`.toLowerCase();
-    return blob.includes(filtro);
+  renderizarListaExpedientes(filtrados, "lista-mis-servicios", "paginacion-mis-servicios", paginaMisServicios, (p) => {
+    paginaMisServicios = p;
+    renderizarMisServicios();
+  }, false);
+}
+
+// =========================================================================
+// CARPETA 1: SERVICIOS (EXPEDIENTES COMPLETOS POR REGIONAL)
+// =========================================================================
+function poblarFiltroDependenciasRegional() {
+  const sel = document.getElementById("admin-filtro-dep");
+  if (!sel) return;
+  const actual = sel.value || "TODAS";
+  const deps = [...new Set(
+    STATE.servicios
+      .filter(s => perteneceARegional(s["Regional"], s["Dependencia"]))
+      .map(s => String(s["Dependencia"] || "").trim())
+      .filter(Boolean)
+  )].sort();
+
+  sel.innerHTML = `<option value="TODAS">Todas las Dependencias (${STATE.regionalSeleccionada})</option>` +
+    deps.map(d => `<option value="${escapeHtml(d)}">${escapeHtml(d)}</option>`).join("");
+
+  if ([...sel.options].some(o => o.value === actual)) {
+    sel.value = actual;
+  }
+}
+
+function renderizarPanelAdmin() {
+  const depFiltro = document.getElementById("admin-filtro-dep")?.value || "TODAS";
+  const estFiltro = document.getElementById("admin-filtro-estado")?.value || "TODOS";
+  const q = String(document.getElementById("admin-filtro-texto")?.value || "").trim().toLowerCase();
+
+  const baseRegional = STATE.servicios.filter(s => perteneceARegional(s["Regional"], s["Dependencia"]));
+
+  const total = baseRegional.length;
+  const pendientes = baseRegional.filter(s => String(s["Estado Central"] || "").toLowerCase().includes("pendiente")).length;
+  const aprobados = baseRegional.filter(s => String(s["Estado Central"] || "").toLowerCase().includes("aprobado")).length;
+  const recaudacion = baseRegional.reduce((acc, s) => acc + (Number(s["Monto Total"]) || 0), 0);
+
+  document.getElementById("kpi-total").textContent = total;
+  document.getElementById("kpi-pendientes").textContent = pendientes;
+  document.getElementById("kpi-aprobados").textContent = aprobados;
+  document.getElementById("kpi-recaudacion").textContent = formatearMoneda(recaudacion);
+
+  const filtrados = baseRegional.filter(s => {
+    if (depFiltro !== "TODAS" && String(s["Dependencia"] || "").trim() !== depFiltro) return false;
+    const est = String(s["Estado Central"] || "").toLowerCase();
+    if (estFiltro === "Pendiente" && !est.includes("pendiente")) return false;
+    if (estFiltro === "Aprobado" && !est.includes("aprobado")) return false;
+    if (estFiltro === "Rechazado" && !est.includes("rechazado")) return false;
+    if (q && !JSON.stringify(s).toLowerCase().includes(q)) return false;
+    return true;
   });
 
-  if (listaIds.length === 0) {
-    cont.innerHTML = `<p style="color:#64748b; text-align:center; padding:16px;">No hay expedientes de asistencia que coincidan con la búsqueda.</p>`;
-    document.getElementById("paginacion-asistencias").innerHTML = "";
+  document.getElementById("contador-resultados-admin").textContent = `${filtrados.length} expediente(s)`;
+
+  renderizarListaExpedientes(filtrados, "admin-lista-servicios", "paginacion-admin", paginaAdmin, (p) => {
+    paginaAdmin = p;
+    renderizarPanelAdmin();
+  }, true);
+}
+
+function renderizarListaExpedientes(lista, contId, pagId, paginaActual, onPageChange, mostrarAccionesAdmin) {
+  const cont = document.getElementById(contId);
+  const pag = document.getElementById(pagId);
+  if (!cont || !pag) return;
+
+  if (lista.length === 0) {
+    cont.innerHTML = `<div class="info-banner">No hay expedientes para mostrar con los filtros actuales.</div>`;
+    pag.innerHTML = "";
     return;
   }
 
-  const inicio = (paginaAsistencias - 1) * ITEMS_POR_PAGINA;
-  const paginaIds = listaIds.slice(inicio, inicio + ITEMS_POR_PAGINA);
+  const totalPaginas = Math.ceil(lista.length / ITEMS_POR_PAGINA);
+  const pagSegura = Math.min(Math.max(1, paginaActual), totalPaginas);
+  const slice = lista.slice((pagSegura - 1) * ITEMS_POR_PAGINA, pagSegura * ITEMS_POR_PAGINA);
 
-  cont.innerHTML = paginaIds.map(id => {
-    const registros = grupos[id];
-    const srv = STATE.servicios.find(s => String(s["ID Servicio"] || "").trim() === id) || {};
-    const dep = srv["Dependencia"] || "Dependencia no especificada";
-    const evento = srv["Tipo de Evento"] || "Servicio Adicional";
-    const fecha = formatearFechaArg(srv["Fecha Evento"] || registros[0]["Fecha Hora Fichaje"]?.split(" ")[0] || "-");
+  cont.innerHTML = slice.map(s => {
+    const id = String(s["ID Servicio"] || "").trim();
+    const estRaw = String(s["Estado Central"] || "Pendiente");
+    const estLower = estRaw.toLowerCase();
+    const badgeClass = estLower.includes("aprobado")
+      ? "badge-aprobado"
+      : (estLower.includes("rechazado") ? "badge-rechazado" : "badge-pendiente");
 
-    const filasTabla = registros.map((r, i) => `
-      <tr>
-        <td>${i + 1}</td>
-        <td><b>${r["Jerarquía"] || "-"}</b></td>
-        <td>${obtenerNombreEfectivo(r)}</td>
-        <td>${r["DNI"] || "-"}</td>
-        <td>${r["Puesto Asignado"] || "-"}</td>
-        <td>${r["Fecha Hora Fichaje"] || "-"}</td>
-        <td>${r["Firma_Base64"] ? `<img src="${r["Firma_Base64"]}" style="height:30px; border:1px solid #cbd5e1; border-radius:4px;" />` : "Digital"}</td>
-      </tr>
-    `).join("");
+    const enlacesDocs = [
+      s["Enlace Habilitación"] ? `<a class="btn btn-secondary btn-sm" href="${escapeHtml(s["Enlace Habilitación"])}" target="_blank">Habilitación</a>` : "",
+      s["Enlace Comprobante"] ? `<a class="btn btn-secondary btn-sm" href="${escapeHtml(s["Enlace Comprobante"])}" target="_blank">Comprobante</a>` : "",
+      s["Enlace Contrato"] ? `<a class="btn btn-secondary btn-sm" href="${escapeHtml(s["Enlace Contrato"])}" target="_blank">Contrato</a>` : ""
+    ].filter(Boolean).join("");
+
+    const btnsAdmin = mostrarAccionesAdmin ? `
+      <button class="btn btn-success btn-sm" onclick="cambiarEstadoServicio('${escapeJs(id)}', '🟢 Aprobado')">Aprobar</button>
+      <button class="btn btn-danger btn-sm" onclick="cambiarEstadoServicio('${escapeJs(id)}', '🔴 Rechazado')">Rechazar</button>
+    ` : "";
 
     return `
-      <div class="accordion-item est-aprobado">
-        <div class="accordion-header" onclick="toggleAcordeon(this)">
-          <div class="accordion-main-info">
-            <div class="accordion-top-line">
-              <i data-lucide="folder-open" class="icon-sm" style="color:#002060;"></i>
-              <span class="accordion-id">${id}</span>
-              <span class="accordion-dep">${dep}</span>
-              <span style="font-weight:600; font-size:0.82rem;">${evento}</span>
+      <div class="expediente-card">
+        <div class="expediente-header">
+          <div>
+            <div class="expediente-id">${escapeHtml(id)} — ${escapeHtml(s["Tipo de Evento"] || "")}</div>
+            <div class="expediente-meta">
+              <b>Dependencia:</b> ${escapeHtml(s["Dependencia"] || "-")} |
+              <b>Fecha:</b> ${escapeHtml(formatearFechaArg(s["Fecha Evento"]))} |
+              <b>Horario:</b> ${escapeHtml(s["Horario"] || "-")} |
+              <b>Predio:</b> ${escapeHtml(s["Ubicación Predio"] || s["Predio"] || "-")}
             </div>
-            <div class="accordion-sub-line">
-              📅 Fecha: ${fecha} · 📍 ${srv["Ubicación Predio"] || "-"}
+            <div class="expediente-meta">
+              <b>Organizador:</b> ${escapeHtml(s["Organizador"] || "-")} (${escapeHtml(s["CUIL Organizador"] || "-")}) |
+              <b>Pagador:</b> ${escapeHtml(s["Pagador"] || "-")} |
+              <b>Monto Total:</b> <b>${formatearMoneda(s["Monto Total"])}</b>
             </div>
           </div>
-          <div class="accordion-right">
-            <span style="background:#dcfce7; color:#166534; font-weight:700; font-size:0.78rem; padding:4px 10px; border-radius:12px;">
-              👮‍♂️ ${registros.length} Fichados
-            </span>
-            <i data-lucide="chevron-down" class="icon-sm chevron-icon"></i>
-          </div>
+          <span class="badge-estado ${badgeClass}">${escapeHtml(estRaw)}</span>
         </div>
+        <div class="expediente-actions">
+          ${btnsAdmin}
+          ${enlacesDocs}
+        </div>
+      </div>
+    `;
+  }).join("");
 
-        <div class="accordion-body">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:8px;">
-            <span style="font-weight:700; color:#002060; font-size:0.85rem;">Planilla de Efectivos Registrados (${registros.length})</span>
-            <button class="btn btn-primary" style="padding:5px 12px; font-size:0.78rem;" onclick="descargarPdfAsistencia('${id}')">
-              <i data-lucide="download" class="icon-xs"></i> Descargar Planilla PDF
-            </button>
+  pag.innerHTML = totalPaginas > 1 ? Array.from({ length: totalPaginas }, (_, idx) => {
+    const n = idx + 1;
+    const cls = n === pagSegura ? "btn btn-primary btn-sm" : "btn btn-secondary btn-sm";
+    return `<button class="${cls}" onclick="(${onPageChange.toString()})(${n})">${n}</button>`;
+  }).join("") : "";
+}
+
+async function cambiarEstadoServicio(idServicio, nuevoEstado) {
+  mostrarLoader("Actualizando estado del expediente...");
+  const res = await llamarGasPost({
+    action: nuevoEstado.includes("Aprobado") ? "aprobar_servicio" : "rechazar_servicio",
+    id_servicio: idServicio
+  });
+  if (res && res.status === "success") {
+    await llamarGasPost({
+      action: "registrar_auditoria",
+      usuario: `${STATE.usuario.nombre || STATE.usuario.dni} (${STATE.usuario.rol})`,
+      accion: "ESTADO_SERVICIO",
+      detalle: `${idServicio} -> ${nuevoEstado}`
+    });
+    await cargarDatosIniciales(true);
+    renderizarPanelAdmin();
+    notificar(`Expediente ${idServicio} actualizado a ${nuevoEstado}.`, "ok");
+  } else {
+    notificar("No se pudo actualizar el estado.", "err");
+  }
+  ocultarLoader();
+}
+
+// =========================================================================
+// CARPETA 2: ASISTENCIAS (SOLO PLANILLAS VINCULADAS AL ID DEL SERVICIO)
+// =========================================================================
+function renderizarCarpetasAsistencias() {
+  const cont = document.getElementById("lista-carpetas-asistencias");
+  const pag = document.getElementById("paginacion-asistencias");
+  if (!cont || !pag) return;
+
+  const q = String(document.getElementById("filtro-carpeta-asistencia")?.value || "").trim().toLowerCase();
+
+  const gruposMap = {};
+  STATE.asistencia.forEach(reg => {
+    const idSrv = String(reg["ID Servicio"] || "").trim();
+    if (!idSrv) return;
+
+    const srvMatch = STATE.servicios.find(s => String(s["ID Servicio"] || "").trim() === idSrv);
+    const regSrv = srvMatch ? srvMatch["Regional"] : "";
+    const depSrv = reg["Dependencia Solicitante"] || (srvMatch ? srvMatch["Dependencia"] : "");
+
+    if (!perteneceARegional(regSrv, depSrv)) return;
+
+    if (!gruposMap[idSrv]) {
+      gruposMap[idSrv] = {
+        idServicio: idSrv,
+        dependencia: depSrv || "-",
+        evento: reg["Tipo de Evento"] || (srvMatch ? srvMatch["Tipo de Evento"] : "-"),
+        fecha: reg["Fecha del Evento"] || (srvMatch ? srvMatch["Fecha Evento"] : "-"),
+        registros: []
+      };
+    }
+    gruposMap[idSrv].registros.push(reg);
+  });
+
+  let grupos = Object.values(gruposMap);
+  if (q) {
+    grupos = grupos.filter(g =>
+      g.idServicio.toLowerCase().includes(q) ||
+      String(g.dependencia).toLowerCase().includes(q) ||
+      String(g.evento).toLowerCase().includes(q) ||
+      g.registros.some(r => JSON.stringify(r).toLowerCase().includes(q))
+    );
+  }
+
+  if (grupos.length === 0) {
+    cont.innerHTML = `<div class="info-banner">No hay planillas de asistencia vinculadas a servicios en esta regional.</div>`;
+    pag.innerHTML = "";
+    return;
+  }
+
+  const totalPaginas = Math.ceil(grupos.length / ITEMS_POR_PAGINA);
+  const pagSegura = Math.min(Math.max(1, paginaAsistencias), totalPaginas);
+  const slice = grupos.slice((pagSegura - 1) * ITEMS_POR_PAGINA, pagSegura * ITEMS_POR_PAGINA);
+
+  cont.innerHTML = slice.map((g, idx) => {
+    const bodyId = `acord-asist-${pagSegura}-${idx}`;
+    const filasHtml = g.registros.map((r, i) => {
+      const firma = String(r["Enlace Firma"] || r["Firma_Base64"] || "").trim();
+      const firmaCelda = firma.startsWith("data:image")
+        ? `<img src="${firma}" alt="Firma" style="height:28px; max-width:90px; object-fit:contain; border:1px solid #e2e8f0; background:#fff;" />`
+        : `<span style="color:#64748b; font-size:0.75rem;">Sin firma digital</span>`;
+
+      return `
+        <tr>
+          <td>${i + 1}</td>
+          <td>${escapeHtml(r["Jerarquía"] || "-")}</td>
+          <td>${escapeHtml(obtenerNombreEfectivo(r))}</td>
+          <td>${escapeHtml(r["DNI"] || "-")}</td>
+          <td>${escapeHtml(r["Puesto Asignado"] || "-")}</td>
+          <td>${escapeHtml(r["Fecha Hora Fichaje"] || "-")}</td>
+          <td>${firmaCelda}</td>
+        </tr>
+      `;
+    }).join("");
+
+    return `
+      <div class="acordeon-item">
+        <div class="acordeon-header" onclick="toggleAcordeon('${bodyId}')">
+          <div>
+            <span>ID Servicio: ${escapeHtml(g.idServicio)}</span>
+            <span style="font-weight:500; color:#475569; margin-left:10px; font-size:0.84rem;">
+              ${escapeHtml(g.evento)} | ${escapeHtml(g.dependencia)} (${g.registros.length} efectivo/s)
+            </span>
           </div>
+          <button type="button" class="btn btn-primary btn-sm" onclick="event.stopPropagation(); descargarPdfAsistenciaPWA('${escapeJs(g.idServicio)}')">
+            <i data-lucide="file-down" class="icon-xs"></i> Descargar PDF
+          </button>
+        </div>
+        <div id="${bodyId}" class="acordeon-body hidden">
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>#</th>
+                  <th>N°</th>
                   <th>Jerarquía</th>
                   <th>Apellido y Nombre</th>
                   <th>DNI</th>
-                  <th>Puesto / Turno</th>
-                  <th>Fecha / Hora Fichaje</th>
+                  <th>Puesto / Módulo</th>
+                  <th>Fichaje</th>
                   <th>Firma</th>
                 </tr>
               </thead>
-              <tbody>${filasTabla}</tbody>
+              <tbody>${filasHtml}</tbody>
             </table>
           </div>
         </div>
@@ -1106,315 +1057,575 @@ function renderizarCarpetasAsistencias() {
     `;
   }).join("");
 
-  renderizarPaginacion("paginacion-asistencias", listaIds.length, paginaAsistencias, "cambiarPaginaAsistencias");
-  activarIconos();
+  pag.innerHTML = totalPaginas > 1 ? Array.from({ length: totalPaginas }, (_, i) => {
+    const n = i + 1;
+    const cls = n === pagSegura ? "btn btn-primary btn-sm" : "btn btn-secondary btn-sm";
+    return `<button class="${cls}" onclick="paginaAsistencias=${n}; renderizarCarpetasAsistencias()">${n}</button>`;
+  }).join("") : "";
+
+  refrescarIconos();
 }
 
-function descargarPdfAsistencia(idServicio) {
+function toggleAcordeon(id) {
+  const el = document.getElementById(id);
+  if (el) el.classList.toggle("hidden");
+}
+
+// =========================================================================
+// PDF DE ASISTENCIA ESTILO PWA (CON QR DE LIQUIDACIÓN, MÓDULOS, FIRMAS Y CONFORMIDAD)
+// =========================================================================
+function obtenerUrlFichajeQr(idServicio) {
+  const u = new URL(GAS_WEB_APP_URL);
+  u.searchParams.set("id_servicio", idServicio);
+  return u.toString();
+}
+
+function obtenerUrlLiquidacionQr(idServicio) {
+  const u = new URL(GAS_WEB_APP_URL);
+  u.searchParams.set("action", "liquidar_qr");
+  u.searchParams.set("id_servicio", idServicio);
+  return u.toString();
+}
+
+function generarQrDataUrl(texto) {
+  return new Promise((resolve) => {
+    const tmp = document.createElement("div");
+    tmp.style.position = "fixed";
+    tmp.style.left = "-9999px";
+    document.body.appendChild(tmp);
+    try {
+      new QRCode(tmp, {
+        text: texto,
+        width: 160,
+        height: 160,
+        correctLevel: QRCode.CorrectLevel.M
+      });
+      setTimeout(() => {
+        const img = tmp.querySelector("img");
+        const canvas = tmp.querySelector("canvas");
+        let dataUrl = "";
+        if (img && img.src) dataUrl = img.src;
+        else if (canvas) dataUrl = canvas.toDataURL("image/png");
+        tmp.remove();
+        resolve(dataUrl);
+      }, 60);
+    } catch (e) {
+      tmp.remove();
+      resolve("");
+    }
+  });
+}
+
+async function descargarPdfAsistenciaPWA(idServicio) {
   const registros = STATE.asistencia.filter(r => String(r["ID Servicio"] || "").trim() === idServicio);
   if (registros.length === 0) {
-    notificar("No hay registros de asistencia para este expediente.", "warn");
+    notificar("No hay registros de asistencia para este ID de servicio.", "warn");
     return;
   }
+
+  mostrarLoader("Generando planilla PDF oficial...");
   const srv = STATE.servicios.find(s => String(s["ID Servicio"] || "").trim() === idServicio) || {};
+  const urlLiquidacion = obtenerUrlLiquidacionQr(idServicio);
+  const qrDataUrl = await generarQrDataUrl(urlLiquidacion);
 
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
 
-  // Encabezado institucional
-  doc.setFillColor(0, 32, 96);
-  doc.rect(10, 10, 190, 22, "F");
-  doc.setDrawColor(212, 175, 55);
-  doc.setLineWidth(0.8);
-  doc.line(10, 32, 200, 32);
+  const ahoraTxt = new Date().toLocaleString("es-AR", {
+    day: "2-digit", month: "2-digit", year: "2-digit",
+    hour: "2-digit", minute: "2-digit"
+  });
+  const eventoNombre = registros[0]["Tipo de Evento"] || srv["Tipo de Evento"] || "-";
+  const fechaEvento = formatearFechaArg(registros[0]["Fecha del Evento"] || srv["Fecha Evento"] || "-");
+  const horarioEvento = srv["Horario"] || "-";
+  const predioEvento = registros[0]["Ubicación / Predio"] || srv["Ubicación Predio"] || srv["Predio"] || "-";
+  const regionalNombre = (srv["Regional"] || STATE.regionalSeleccionada || "REGIONAL QUINTA").toUpperCase();
+
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(8);
+  doc.setTextColor(71, 85, 105);
+  doc.text(ahoraTxt, 10, 8);
+  doc.text(`Planilla de Asistencia - ${eventoNombre}`, 105, 8, { align: "center" });
+
+  doc.setFillColor(13, 43, 91);
+  doc.rect(10, 11, 190, 20, "F");
+  doc.setFillColor(212, 175, 55);
+  doc.rect(10, 31, 190, 1.2, "F");
 
   doc.setTextColor(255, 255, 255);
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(12);
-  doc.text("POLICÍA DE LA PROVINCIA DE LA RIOJA", 105, 18, { align: "center" });
-
+  doc.setFontSize(13);
+  doc.text("POLICÍA DE LA PROVINCIA DE LA RIOJA", 105, 19, { align: "center" });
   doc.setFont("helvetica", "normal");
   doc.setFontSize(8.5);
-  doc.text("UNIDAD REGIONAL QUINTA — PLANILLA DE ASISTENCIA DIGITAL DE SERVICIO ADICIONAL", 105, 25, { align: "center" });
+  doc.text(`${regionalNombre} - PLANILLA OFICIAL DE ASISTENCIA DIGITAL`, 105, 26.5, { align: "center" });
 
-  // Datos del expediente
-  doc.setFillColor(248, 250, 252);
-  doc.setDrawColor(203, 213, 225);
-  doc.setLineWidth(0.3);
-  doc.rect(10, 35, 190, 18, "FD");
+  let y = 36;
+  doc.setFillColor(241, 245, 249);
+  doc.setDrawColor(148, 163, 184);
+  doc.setLineWidth(0.35);
+  doc.roundedRect(10, y, 190, 36, 3, 3, "FD");
 
-  doc.setTextColor(30, 41, 59);
+  doc.setTextColor(15, 23, 42);
   doc.setFontSize(8.5);
   doc.setFont("helvetica", "bold");
-  doc.text(`Expediente: ${idServicio}`, 14, 41);
-  doc.text(`Dependencia: ${srv["Dependencia"] || "-"}`, 105, 41);
+  doc.text("ID Servicio:", 14, y + 7);
   doc.setFont("helvetica", "normal");
-  doc.text(`Evento: ${srv["Tipo de Evento"] || "-"}`, 14, 48);
-  doc.text(`Fecha: ${formatearFechaArg(srv["Fecha Evento"] || "-")} | Horario: ${srv["Horario"] || "-"}`, 105, 48);
+  doc.text(String(idServicio), 34, y + 7);
 
-  // Definición de columnas alineadas (ancho total = 190 mm, de x=10 a x=200)
-  const cols = [
-    { titulo: "N°",        x: 10,  w: 8,  align: "center" },
-    { titulo: "JERARQUÍA", x: 18,  w: 30, align: "left"   },
-    { titulo: "APELLIDO Y NOMBRE", x: 48, w: 46, align: "left" },
-    { titulo: "DNI",       x: 94,  w: 22, align: "center" },
-    { titulo: "PUESTO / TURNO", x: 116, w: 38, align: "left" },
-    { titulo: "FICHAJE",   x: 154, w: 24, align: "center" },
-    { titulo: "FIRMA",     x: 178, w: 22, align: "center" }
+  doc.setFont("helvetica", "bold");
+  doc.text("Fecha:", 102, y + 7);
+  doc.setFont("helvetica", "normal");
+  doc.text(String(fechaEvento), 115, y + 7);
+
+  doc.setFont("helvetica", "bold");
+  doc.text("Evento:", 14, y + 14);
+  doc.setFont("helvetica", "normal");
+  doc.text(doc.splitTextToSize(String(eventoNombre), 62)[0] || "-", 28, y + 14);
+
+  doc.setFont("helvetica", "bold");
+  doc.text("Horario:", 102, y + 14);
+  doc.setFont("helvetica", "normal");
+  doc.text(String(horarioEvento), 117, y + 14);
+
+  doc.setFont("helvetica", "bold");
+  doc.text("Predio / Lugar:", 14, y + 21);
+  doc.setFont("helvetica", "normal");
+  doc.text(doc.splitTextToSize(String(predioEvento), 128)[0] || "-", 38, y + 21);
+
+  doc.setFont("helvetica", "bold");
+  doc.text("Total Efectivos Presentes:", 14, y + 28);
+  doc.setFont("helvetica", "normal");
+  doc.text(`${registros.length} efectivo(s)`, 56, y + 28);
+
+  doc.setFillColor(255, 255, 255);
+  doc.roundedRect(166, y + 2.5, 30, 31, 2, 2, "FD");
+  if (qrDataUrl) {
+    try {
+      doc.addImage(qrDataUrl, "PNG", 172, y + 4, 18, 18);
+    } catch (e) {}
+  }
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(6.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text("LIQUIDACIÓN QR", 181, y + 28.5, { align: "center" });
+
+  y += 42;
+
+  const gruposModulo = [
+    { key: "triple", tituloBase: "MÓDULO TRIPLE (12h)", color: [139, 0, 0], items: [] },
+    { key: "doble", tituloBase: "MÓDULO DOBLE (8h)", color: [13, 43, 91], items: [] },
+    { key: "simple", tituloBase: "MÓDULO SIMPLE (4h)", color: [30, 126, 52], items: [] }
   ];
 
-  const altoHeader = 8;
-  const altoFila = 13;
-  let y = 58;
+  registros.forEach(r => {
+    const puesto = String(r["Puesto Asignado"] || "").toLowerCase();
+    if (puesto.includes("triple")) gruposModulo[0].items.push(r);
+    else if (puesto.includes("doble")) gruposModulo[1].items.push(r);
+    else gruposModulo[2].items.push(r);
+  });
 
-  function dibujarCabeceraTabla() {
-    doc.setFillColor(0, 32, 96);
-    doc.setDrawColor(100, 116, 139);
-    doc.setLineWidth(0.3);
+  const cols = [
+    { titulo: "N°", x: 10, w: 10, align: "center" },
+    { titulo: "Jerarquía", x: 20, w: 34, align: "left" },
+    { titulo: "Apellido y Nombre", x: 54, w: 50, align: "left" },
+    { titulo: "DNI", x: 104, w: 24, align: "center" },
+    { titulo: "Módulo", x: 128, w: 38, align: "left" },
+    { titulo: "Firma Digital", x: 166, w: 34, align: "center" }
+  ];
+
+  const altoFila = 13;
+
+  gruposModulo.forEach(grp => {
+    if (grp.items.length === 0) return;
+
+    if (y + 24 > 275) {
+      doc.addPage();
+      y = 14;
+    }
+
+    doc.setFillColor(grp.color[0], grp.color[1], grp.color[2]);
+    doc.rect(10, y, 190, 7.5, "F");
+    doc.setTextColor(255, 255, 255);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8.5);
+    doc.text(`${grp.tituloBase} - ${grp.items.length} efectivo(s)`, 13, y + 5);
+    y += 7.5;
+
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.25);
     cols.forEach(c => {
-      doc.rect(c.x, y, c.w, altoHeader, "FD");
-      doc.setTextColor(255, 255, 255);
+      doc.rect(c.x, y, c.w, 7, "FD");
+      doc.setTextColor(15, 23, 42);
       doc.setFont("helvetica", "bold");
       doc.setFontSize(7.5);
       const tx = c.align === "center" ? c.x + c.w / 2 : c.x + 2;
-      doc.text(c.titulo, tx, y + 5.2, { align: c.align });
+      doc.text(c.titulo, tx, y + 4.8, { align: c.align });
     });
-    y += altoHeader;
-  }
+    y += 7;
 
-  dibujarCabeceraTabla();
-
-  registros.forEach((r, idx) => {
-    if (y + altoFila > 282) {
-      doc.addPage();
-      y = 14;
-      dibujarCabeceraTabla();
-    }
-
-    const fondoFila = idx % 2 === 0 ? [255, 255, 255] : [248, 250, 252];
-    doc.setFillColor(fondoFila[0], fondoFila[1], fondoFila[2]);
-    doc.setDrawColor(203, 213, 225);
-    doc.setLineWidth(0.25);
-
-    cols.forEach(c => {
-      doc.rect(c.x, y, c.w, altoFila, "FD");
-    });
-
-    const nombre = String(obtenerNombreEfectivo(r) || "-");
-    const jerarquia = String(r["Jerarquía"] || "-");
-    const dni = String(r["DNI"] || "-");
-    const puesto = String(r["Puesto Asignado"] || "-");
-    const fichaje = String(r["Fecha Hora Fichaje"] || "-");
-
-    doc.setTextColor(30, 41, 59);
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(7.5);
-
-    doc.text(String(idx + 1), 10 + 4, y + 8, { align: "center" });
-    doc.text(doc.splitTextToSize(jerarquia, 27)[0] || "-", 20, y + 8);
-    doc.text(doc.splitTextToSize(nombre, 43)[0] || "-", 50, y + 8);
-    doc.text(dni, 94 + 11, y + 8, { align: "center" });
-    doc.text(doc.splitTextToSize(puesto, 35)[0] || "-", 118, y + 8);
-
-    const partesHora = fichaje.split(" ");
-    if (partesHora.length >= 2) {
-      doc.setFontSize(6.8);
-      doc.text(partesHora[0], 154 + 12, y + 5.5, { align: "center" });
-      doc.text(partesHora.slice(1).join(" "), 154 + 12, y + 10, { align: "center" });
-    } else {
-      doc.setFontSize(7);
-      doc.text(fichaje, 154 + 12, y + 8, { align: "center" });
-    }
-
-    // Insertar firma si existe en Base64
-    const firmaRaw = String(r["Firma_Base64"] || "").trim();
-    if (firmaRaw.startsWith("data:image")) {
-      try {
-        const formatoImg = firmaRaw.includes("image/jpeg") ? "JPEG" : "PNG";
-        doc.addImage(firmaRaw, formatoImg, 179.5, y + 1.5, 19, altoFila - 3);
-      } catch (e) {
-        doc.setFontSize(6.5);
-        doc.text("Firmado", 178 + 11, y + 8, { align: "center" });
+    grp.items.forEach((r, idx) => {
+      if (y + altoFila > 275) {
+        doc.addPage();
+        y = 14;
       }
-    } else {
-      doc.setFontSize(6.5);
-      doc.setTextColor(100, 116, 139);
-      doc.text("Sin firma digital", 178 + 11, y + 8, { align: "center" });
-    }
 
-    y += altoFila;
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(203, 213, 225);
+      cols.forEach(c => doc.rect(c.x, y, c.w, altoFila, "FD"));
+
+      const nombre = String(obtenerNombreEfectivo(r) || "-");
+      const jerarquia = String(r["Jerarquía"] || "-");
+      const dni = String(r["DNI"] || "-");
+      const puesto = String(r["Puesto Asignado"] || "-");
+      const firma = String(r["Enlace Firma"] || r["Firma_Base64"] || "").trim();
+
+      doc.setTextColor(15, 23, 42);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7.5);
+      doc.text(String(idx + 1), 15, y + 8, { align: "center" });
+
+      doc.setFont("helvetica", "normal");
+      const jerLines = doc.splitTextToSize(jerarquia, 31);
+      doc.text(jerLines.slice(0, 2), 22, y + 5.5);
+
+      doc.setFont("helvetica", "bold");
+      const nomLines = doc.splitTextToSize(nombre, 47);
+      doc.text(nomLines.slice(0, 2), 56, y + 5.5);
+
+      doc.setFont("helvetica", "normal");
+      doc.text(dni, 116, y + 8, { align: "center" });
+
+      doc.setFont("helvetica", "bold");
+      const pueLines = doc.splitTextToSize(puesto, 35);
+      doc.text(pueLines.slice(0, 2), 130, y + 5.5);
+
+      if (firma.startsWith("data:image")) {
+        try {
+          const fmt = firma.includes("image/jpeg") ? "JPEG" : "PNG";
+          doc.addImage(firma, fmt, 168, y + 1.5, 30, altoFila - 3);
+        } catch (e) {
+          doc.setFont("helvetica", "normal");
+          doc.setFontSize(7);
+          doc.text("Firmado", 183, y + 8, { align: "center" });
+        }
+      } else {
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(7);
+        doc.setTextColor(148, 163, 184);
+        doc.text("Sin firma digital", 183, y + 8, { align: "center" });
+      }
+
+      y += altoFila;
+    });
+
+    y += 5;
   });
 
+  if (y + 38 > 282) {
+    doc.addPage();
+    y = 14;
+  }
+
+  const respNombre = String(registros[0]["Responsable Evento"] || "").trim();
+  const respDni = String(registros[0]["DNI Responsable"] || "").trim();
+  const respFirma = String(registros[0]["Firma Responsable"] || "").trim();
+
+  doc.setFillColor(255, 255, 255);
+  doc.setDrawColor(13, 43, 91);
+  doc.setLineWidth(0.4);
+  doc.roundedRect(10, y, 190, 34, 3, 3, "FD");
+
+  doc.setTextColor(13, 43, 91);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(8.5);
+  doc.text("CONFORMIDAD DEL ENCARGADO DEL EVENTO / SERVICIO", 14, y + 6);
+  doc.setDrawColor(203, 213, 225);
+  doc.line(14, y + 8, 196, y + 8);
+
+  doc.setTextColor(15, 23, 42);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(8);
+  doc.text("Apellido y Nombre Completo:", 14, y + 15);
+  doc.setFont("helvetica", "normal");
+  doc.text(respNombre || "________________________________________", 14, y + 20);
+
+  doc.setFont("helvetica", "bold");
+  doc.text("D.N.I. N°:", 14, y + 28);
+  doc.setFont("helvetica", "normal");
+  doc.text(respDni || "______________________", 32, y + 28);
+
+  doc.setLineDashPattern([1.5, 1.5], 0);
+  doc.setDrawColor(100, 116, 139);
+  doc.roundedRect(128, y + 10.5, 66, 17, 2, 2, "S");
+  doc.setLineDashPattern([], 0);
+
+  if (respFirma.startsWith("data:image")) {
+    try {
+      const fmtR = respFirma.includes("image/jpeg") ? "JPEG" : "PNG";
+      doc.addImage(respFirma, fmtR, 131, y + 12, 60, 14);
+    } catch (e) {}
+  }
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(7.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text("Firma y Aclaración del Encargado del Evento", 161, y + 31.5, { align: "center" });
+
+  ocultarLoader();
   doc.save(`Asistencia_${idServicio}.pdf`);
 }
 
-// ============================================================================
-// CONFIGURACIÓN, USUARIOS Y AUDITORÍA (SOLO ADMINISTRADOR)
-// ============================================================================
-function renderizarConfiguracionYUsuarios() {
-  const btnMant = document.getElementById("btn-toggle-mantenimiento");
-  if (STATE.mantenimiento) {
-    btnMant.innerText = "DESACTIVAR MODO MANTENIMIENTO";
-    btnMant.className = "btn btn-danger btn-block";
-  } else {
-    btnMant.innerText = "ACTIVAR MODO MANTENIMIENTO";
-    btnMant.className = "btn btn-primary btn-block";
+// =========================================================================
+// CARPETA 3: ENLACES QR (ADMIN Y COLABORADOR)
+// =========================================================================
+function poblarSelectorEnlaces() {
+  const q = String(document.getElementById("filtro-select-enlace")?.value || "").trim().toLowerCase();
+  const sel = document.getElementById("select-servicio-enlace");
+  if (!sel) return;
+
+  const aprobados = STATE.servicios.filter(s => {
+    if (!perteneceARegional(s["Regional"], s["Dependencia"])) return false;
+    const est = String(s["Estado Central"] || "").toLowerCase();
+    if (!est.includes("aprobado")) return false;
+    if (!q) return true;
+    return JSON.stringify(s).toLowerCase().includes(q);
+  });
+
+  if (aprobados.length === 0) {
+    sel.innerHTML = `<option value="">No hay servicios aprobados que coincidan</option>`;
+    document.getElementById("contenedor-enlace-seleccionado").innerHTML = "";
+    return;
   }
 
-  document.getElementById("cfg-jefe").value = STATE.tarifas.precio_jefe;
-  document.getElementById("cfg-sub").value = STATE.tarifas.precio_sub;
-  document.getElementById("cfg-gasoil").value = STATE.tarifas.precio_combustible;
-  document.getElementById("cfg-nafta").value = STATE.tarifas.precio_nafta;
-  document.getElementById("cfg-canon").value = STATE.tarifas.precio_canon_recurso;
-
-  document.getElementById("tbody-usuarios").innerHTML = STATE.usuarios.map(u => {
-    const dni = u.dni || u.DNI || "";
-    return `
-      <tr>
-        <td><b>${dni}</b></td>
-        <td>${u.nombre || u.Nombre || ""}</td>
-        <td>${u.dependencia || u.Dependencia || ""}</td>
-        <td>${u.rol || u.Rol || ""}</td>
-        <td>
-          <button class="btn btn-outline" style="padding:3px 7px; font-size:0.72rem;" onclick="resetearClaveUsr('${dni}')">
-            Reset 1234
-          </button>
-        </td>
-      </tr>
-    `;
+  sel.innerHTML = aprobados.map(s => {
+    const id = String(s["ID Servicio"] || "").trim();
+    return `<option value="${escapeHtml(id)}">${escapeHtml(id)} — ${escapeHtml(s["Tipo de Evento"] || "")} (${escapeHtml(s["Dependencia"] || "")})</option>`;
   }).join("");
 
-  document.getElementById("tbody-auditoria").innerHTML = [...STATE.auditoria].reverse().slice(0, 80).map(a => `
-    <tr>
-      <td>${a["Fecha Hora"] || "-"}</td>
-      <td><b>${a["Usuario"] || "-"}</b></td>
-      <td>${a["Accion"] || "-"}</td>
-      <td>${a["Detalle"] || "-"}</td>
-    </tr>
-  `).join("");
+  mostrarTarjetaEnlaceSeleccionado();
+}
+
+async function mostrarTarjetaEnlaceSeleccionado() {
+  const id = document.getElementById("select-servicio-enlace")?.value;
+  const cont = document.getElementById("contenedor-enlace-seleccionado");
+  if (!cont) return;
+  if (!id) {
+    cont.innerHTML = "";
+    return;
+  }
+  await renderizarTarjetaQr(id, cont);
+}
+
+function poblarSelectorEnlacesColab() {
+  const dep = String(STATE.usuario?.dependencia || "").trim().toLowerCase();
+  const q = String(document.getElementById("filtro-select-enlace-colab")?.value || "").trim().toLowerCase();
+  const sel = document.getElementById("select-servicio-enlace-colab");
+  if (!sel) return;
+
+  const aprobados = STATE.servicios.filter(s => {
+    if (String(s["Dependencia"] || "").trim().toLowerCase() !== dep) return false;
+    const est = String(s["Estado Central"] || "").toLowerCase();
+    if (!est.includes("aprobado")) return false;
+    if (!q) return true;
+    return JSON.stringify(s).toLowerCase().includes(q);
+  });
+
+  if (aprobados.length === 0) {
+    sel.innerHTML = `<option value="">No hay servicios aprobados en tu dependencia</option>`;
+    document.getElementById("contenedor-enlace-colab").innerHTML = "";
+    return;
+  }
+
+  sel.innerHTML = aprobados.map(s => {
+    const id = String(s["ID Servicio"] || "").trim();
+    return `<option value="${escapeHtml(id)}">${escapeHtml(id)} — ${escapeHtml(s["Tipo de Evento"] || "")}</option>`;
+  }).join("");
+
+  mostrarTarjetaEnlaceColab();
+}
+
+async function mostrarTarjetaEnlaceColab() {
+  const id = document.getElementById("select-servicio-enlace-colab")?.value;
+  const cont = document.getElementById("contenedor-enlace-colab");
+  if (!cont) return;
+  if (!id) {
+    cont.innerHTML = "";
+    return;
+  }
+  await renderizarTarjetaQr(id, cont);
+}
+
+async function renderizarTarjetaQr(idServicio, contenedor) {
+  const srv = STATE.servicios.find(s => String(s["ID Servicio"] || "").trim() === idServicio) || {};
+  const urlFichaje = obtenerUrlFichajeQr(idServicio);
+  const qrImg = await generarQrDataUrl(urlFichaje);
+
+  contenedor.innerHTML = `
+    <div class="expediente-card" style="display:flex; gap:18px; align-items:center; flex-wrap:wrap;">
+      <div style="background:#fff; padding:10px; border:1px solid #cbd5e1; border-radius:10px;">
+        ${qrImg ? `<img src="${qrImg}" alt="QR Asistencia" style="width:140px; height:140px; display:block;" />` : ""}
+      </div>
+      <div style="flex:1; min-width:240px;">
+        <div class="expediente-id">${escapeHtml(idServicio)}</div>
+        <div class="expediente-meta"><b>Evento:</b> ${escapeHtml(srv["Tipo de Evento"] || "-")}</div>
+        <div class="expediente-meta"><b>Fecha y Horario:</b> ${escapeHtml(formatearFechaArg(srv["Fecha Evento"]))} | ${escapeHtml(srv["Horario"] || "-")}</div>
+        <div class="expediente-meta"><b>Dependencia:</b> ${escapeHtml(srv["Dependencia"] || "-")}</div>
+        <div class="form-group" style="margin-top:8px;">
+          <label>Enlace de Fichaje de Asistencia</label>
+          <input type="text" readonly value="${escapeHtml(urlFichaje)}" onclick="this.select()" />
+        </div>
+        <div class="expediente-actions">
+          <button class="btn btn-primary btn-sm" onclick="copiarTexto('${escapeJs(urlFichaje)}')">
+            <i data-lucide="copy" class="icon-xs"></i> Copiar Enlace
+          </button>
+          <a class="btn btn-success btn-sm" href="${escapeHtml(urlFichaje)}" target="_blank">
+            <i data-lucide="external-link" class="icon-xs"></i> Abrir Planilla
+          </a>
+        </div>
+      </div>
+    </div>
+  `;
+  refrescarIconos();
+}
+
+function copiarTexto(txt) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(() => notificar("Enlace copiado al portapapeles.", "ok"));
+  } else {
+    notificar("Seleccioná y copiá el enlace del campo de texto.", "warn");
+  }
+}
+
+// =========================================================================
+// CONFIGURACIÓN, TARIFAS, USUARIOS Y AUDITORÍA
+// =========================================================================
+function cargarInputsTarifas() {
+  if (document.getElementById("cfg-jefe")) document.getElementById("cfg-jefe").value = STATE.tarifas.precio_jefe;
+  if (document.getElementById("cfg-sub")) document.getElementById("cfg-sub").value = STATE.tarifas.precio_sub;
+  if (document.getElementById("cfg-gasoil")) document.getElementById("cfg-gasoil").value = STATE.tarifas.precio_gasoil;
+  if (document.getElementById("cfg-nafta")) document.getElementById("cfg-nafta").value = STATE.tarifas.precio_nafta;
+  if (document.getElementById("cfg-canon")) document.getElementById("cfg-canon").value = STATE.tarifas.precio_canon;
 }
 
 async function alternarMantenimiento() {
   const nuevoEstado = STATE.mantenimiento ? "INACTIVO" : "ACTIVO";
   mostrarLoader("Actualizando modo mantenimiento...");
-  const res = await apiPost({ action: "toggle_mantenimiento", estado: nuevoEstado });
-  if (res.status === "success") {
-    notificar(`Modo mantenimiento: ${nuevoEstado}`, "info");
-    await recargarTodo();
+  const res = await llamarGasPost({
+    action: "set_mantenimiento",
+    estado: nuevoEstado
+  });
+  if (res && res.status === "success") {
+    STATE.mantenimiento = nuevoEstado === "ACTIVO";
+    actualizarIndicadorMantenimiento();
+    await llamarGasPost({
+      action: "registrar_auditoria",
+      usuario: `${STATE.usuario.nombre || STATE.usuario.dni} (${STATE.usuario.rol})`,
+      accion: "MODO_MANTENIMIENTO",
+      detalle: `Estado cambiado a ${nuevoEstado}`
+    });
+    notificar(`Modo mantenimiento: ${nuevoEstado}`, "ok");
   } else {
-    ocultarLoader();
-    notificar("Error: " + res.message, "error");
+    notificar("No se pudo cambiar el modo mantenimiento.", "err");
   }
+  ocultarLoader();
 }
 
 async function guardarTarifas(e) {
   e.preventDefault();
+  const nuevas = {
+    precio_jefe: Number(document.getElementById("cfg-jefe").value || 0),
+    precio_sub: Number(document.getElementById("cfg-sub").value || 0),
+    precio_gasoil: Number(document.getElementById("cfg-gasoil").value || 0),
+    precio_nafta: Number(document.getElementById("cfg-nafta").value || 0),
+    precio_canon: Number(document.getElementById("cfg-canon").value || 0)
+  };
+
   mostrarLoader("Guardando tarifas...");
-  const res = await apiPost({
+  const res = await llamarGasPost({
     action: "guardar_tarifas",
-    precio_jefe: parseFloat(document.getElementById("cfg-jefe").value),
-    precio_sub: parseFloat(document.getElementById("cfg-sub").value),
-    precio_combustible: parseFloat(document.getElementById("cfg-gasoil").value),
-    precio_nafta: parseFloat(document.getElementById("cfg-nafta").value),
-    precio_canon_recurso: parseFloat(document.getElementById("cfg-canon").value)
+    tarifas: nuevas
   });
-  if (res.status === "success") {
-    notificar("Tarifas actualizadas correctamente.", "success");
-    await recargarTodo();
+  if (res && res.status === "success") {
+    STATE.tarifas = nuevas;
+    recalcularTodo();
+    await llamarGasPost({
+      action: "registrar_auditoria",
+      usuario: `${STATE.usuario.nombre || STATE.usuario.dni} (${STATE.usuario.rol})`,
+      accion: "ACTUALIZAR_TARIFAS",
+      detalle: JSON.stringify(nuevas)
+    });
+    notificar("Tarifas actualizadas.", "ok");
   } else {
-    ocultarLoader();
-    notificar("Error: " + res.message, "error");
+    notificar("No se pudieron guardar las tarifas.", "err");
   }
+  ocultarLoader();
 }
 
 async function guardarUsuario(e) {
   e.preventDefault();
+  const dni = String(document.getElementById("usr-dni").value || "").replace(/\D/g, "").trim();
+  const nombre = document.getElementById("usr-nombre").value.trim();
+  const regional = document.getElementById("usr-regional").value.trim();
+  const dependencia = document.getElementById("usr-dependencia").value.trim();
+  const rol = document.getElementById("usr-rol").value.trim();
+
+  if (!dni || !nombre || !regional || !dependencia) {
+    notificar("Completá todos los campos obligatorios.", "err");
+    return;
+  }
+
   mostrarLoader("Guardando usuario...");
-  const res = await apiPost({
+  const res = await llamarGasPost({
     action: "crear_usuario",
-    dni: document.getElementById("usr-dni").value.replace(/\D/g, "").trim(),
-    nombre: document.getElementById("usr-nombre").value.trim(),
-    regional: document.getElementById("usr-regional").value.trim(),
-    dependencia: document.getElementById("usr-dependencia").value.trim(),
-    rol: document.getElementById("usr-rol").value
-  });
-  if (res.status === "success") {
-    notificar("Usuario guardado correctamente.", "success");
-    document.getElementById("usr-dni").value = "";
-    document.getElementById("usr-nombre").value = "";
-    await recargarTodo();
-  } else {
-    ocultarLoader();
-    notificar("Error: " + res.message, "error");
-  }
-}
-
-async function resetearClaveUsr(dni) {
-  if (!confirm(`¿Blanquear la contraseña del DNI ${dni} a "1234"?`)) return;
-  mostrarLoader("Blanqueando contraseña...");
-  const res = await apiPost({ action: "resetear_password", dni: dni });
-  if (res.status === "success") {
-    notificar("Contraseña restablecida a 1234.", "success");
-    await recargarTodo();
-  } else {
-    ocultarLoader();
-    notificar("Error: " + res.message, "error");
-  }
-}
-
-// ============================================================================
-// GENERACIÓN DE PDF DE LIQUIDACIÓN EN EL NAVEGADOR (jsPDF)
-// ============================================================================
-function descargarPdfLiquidacion(idServicio) {
-  const s = STATE.servicios.find(item => item["ID Servicio"] === idServicio);
-  if (!s) return;
-
-  const { jsPDF } = window.jspdf;
-  const doc = new jsPDF();
-
-  doc.setFillColor(0, 32, 96);
-  doc.rect(0, 0, 210, 28, "F");
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(13);
-  doc.setFont("helvetica", "bold");
-  doc.text("POLICÍA DE LA PROVINCIA DE LA RIOJA", 105, 11, { align: "center" });
-  doc.setFontSize(9.5);
-  doc.setFont("helvetica", "normal");
-  doc.text("UNIDAD REGIONAL QUINTA - LIQUIDACIÓN DE SERVICIO ADICIONAL", 105, 19, { align: "center" });
-
-  doc.setTextColor(20, 20, 20);
-  doc.setFontSize(11);
-  doc.setFont("helvetica", "bold");
-  doc.text(`EXPEDIENTE N°: ${s["ID Servicio"] || "-"}`, 14, 38);
-  doc.text(`ESTADO: ${String(s["Estado Central"] || "").replace(/[^\w\sÁÉÍÓÚáéíóú]/g, "")}`, 140, 38);
-
-  doc.setFontSize(10);
-  doc.setFont("helvetica", "normal");
-  const lineas = [
-    `Dependencia: ${s["Dependencia"] || "-"}`,
-    `Tipo de Evento: ${s["Tipo de Evento"] || "-"}`,
-    `Predio / Ubicación: ${s["Ubicación Predio"] || "-"}`,
-    `Fecha y Horario: ${formatearFechaArg(s["Fecha Evento"] || "-")} (${s["Horario"] || "-"})`,
-    `Organizador: ${s["Organizador"] || "-"} (CUIL: ${s["CUIL Organizador"] || "-"})`,
-    `Responsable de Pago: ${s["Pagador"] || "-"} (CUIL: ${s["CUIL Pagador"] || "-"})`,
-    `Efectivos Asignados: ${s["Cant Jefes"] || 0} Jefes / ${s["Cant Subalternos"] || 0} Subalternos`,
-    `Recursos Logísticos: ${s["Cant Moviles"] || 0} Móviles (${s["Litros Combustible"] || 0} L) | ${s["Cant Motos"] || 0} Motos (${s["Litros Nafta"] || 0} L)`,
-    `Monto Adicionales: $${s["Monto Adicionales"] || "0"}`,
-    `Monto Combustible: $${s["Monto Combustible"] || "0"}`,
-    `Monto Canon Recursos: $${s["Monto Canon Recursos"] || "0"}`
-  ];
-
-  let y = 48;
-  lineas.forEach(l => {
-    doc.text(l, 14, y);
-    y += 8;
+    dni,
+    nombre,
+    regional,
+    dependencia,
+    rol
   });
 
-  doc.setFillColor(240, 248, 242);
-  doc.rect(14, y + 4, 182, 14, "F");
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(12);
-  doc.text(`TOTAL A ABONAR: $${s["Monto Total"] || "0"}`, 105, y + 13, { align: "center" });
+  if (res && res.status === "success") {
+    await llamarGasPost({
+      action: "registrar_auditoria",
+      usuario: `${STATE.usuario.nombre || STATE.usuario.dni} (${STATE.usuario.rol})`,
+      accion: "GUARDAR_USUARIO",
+      detalle: `${dni} - ${nombre} (${rol} - ${regional} / ${dependencia})`
+    });
+    await cargarDatosIniciales(true);
+    renderizarTablaUsuarios();
+    e.target.reset();
+    notificar("Usuario guardado correctamente.", "ok");
+  } else {
+    notificar("No se pudo guardar el usuario.", "err");
+  }
+  ocultarLoader();
+}
 
-  doc.save(`Liquidacion_${idServicio}.pdf`);
+function renderizarTablaUsuarios() {
+  const tbody = document.getElementById("tbody-usuarios");
+  if (!tbody) return;
+  tbody.innerHTML = STATE.usuarios.map(u => `
+    <tr>
+      <td>${escapeHtml(u.dni)}</td>
+      <td>${escapeHtml(u.nombre)}</td>
+      <td>${escapeHtml(u.regional || "-")}</td>
+      <td>${escapeHtml(u.dependencia || "-")}</td>
+      <td>${escapeHtml(u.rol || "Colaborador")}</td>
+    </tr>
+  `).join("");
+}
+
+function renderizarTablaAuditoria() {
+  const tbody = document.getElementById("tbody-auditoria");
+  if (!tbody) return;
+  tbody.innerHTML = STATE.auditoria.slice().reverse().slice(0, 50).map(a => `
+    <tr>
+      <td>${escapeHtml(a.fecha || "")}</td>
+      <td>${escapeHtml(a.usuario || "")}</td>
+      <td>${escapeHtml(a.accion || "")}</td>
+      <td>${escapeHtml(a.detalle || "")}</td>
+    </tr>
+  `).join("");
 }
