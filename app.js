@@ -3,7 +3,11 @@
 // ============================================================================
 const URL_APPS_SCRIPT = "https://script.google.com/macros/s/AKfycbyPbhLLzoJFUiRpZkgme3hm1PByBR96LjkUMW6hD2AaaT22QRz7Td7TE8tCRmA9d2degA/exec";
 
-// Estado global en memoria
+const ITEMS_POR_PAGINA = 10;
+let paginaAdmin = 1;
+let paginaMisServicios = 1;
+let paginaAsistencias = 1;
+
 const STATE = {
   usuario: null,
   servicios: [],
@@ -25,12 +29,35 @@ const STATE = {
 };
 
 // ============================================================================
-// INICIALIZACIÓN Y COMUNICACIÓN CON APPS SCRIPT
+// INICIALIZACIÓN, ICONOS Y NOTIFICACIONES FLOTANTES (TOASTS)
 // ============================================================================
 window.addEventListener("DOMContentLoaded", async () => {
+  activarIconos();
   renderizarDiasHorario();
   await recargarTodo(true);
 });
+
+function activarIconos() {
+  if (window.lucide) {
+    window.lucide.createIcons();
+  }
+}
+
+function notificar(mensaje, tipo = "info") {
+  const cont = document.getElementById("toast-container");
+  const toast = document.createElement("div");
+  toast.className = `toast ${tipo}`;
+  const icono = tipo === "success" ? "check-circle-2" : (tipo === "error" ? "alert-circle" : (tipo === "warn" ? "alert-triangle" : "info"));
+  toast.innerHTML = `<i data-lucide="${icono}" class="icon-sm"></i><span>${mensaje}</span>`;
+  cont.appendChild(toast);
+  activarIconos();
+  setTimeout(() => {
+    toast.style.opacity = "0";
+    toast.style.transform = "translateX(30px)";
+    toast.style.transition = "all 0.25s ease";
+    setTimeout(() => toast.remove(), 260);
+  }, 3600);
+}
 
 function mostrarLoader(texto = "Sincronizando datos...") {
   document.getElementById("loader-text").innerText = texto;
@@ -68,14 +95,16 @@ async function recargarTodo(esInicio = false) {
       if (STATE.usuario) {
         refrescarVistasUsuarioLogueado();
       }
+      if (!esInicio) notificar("Datos sincronizados correctamente.", "success");
     } else {
-      alert("Error al leer datos: " + (res.message || "Desconocido"));
+      notificar("Error al leer datos: " + (res.message || "Desconocido"), "error");
     }
   } catch (err) {
     console.error(err);
-    alert("No se pudo conectar con Google Apps Script. Verificá tu conexión.");
+    notificar("No se pudo conectar con Google Apps Script.", "error");
   } finally {
     ocultarLoader();
+    activarIconos();
   }
 }
 
@@ -96,13 +125,9 @@ function procesarConfiguracion(listaConfig) {
   if (mapa["precio_nafta"]) STATE.tarifas.precio_nafta = parseFloat(mapa["precio_nafta"]) || 1200;
   if (mapa["precio_canon_recurso"]) STATE.tarifas.precio_canon_recurso = parseFloat(mapa["precio_canon_recurso"]) || 15000;
 
-  // Mostrar aviso en login si mantenimiento está activo
   const alertLogin = document.getElementById("alert-mantenimiento-login");
-  if (STATE.mantenimiento) {
-    alertLogin.classList.remove("hidden");
-  } else {
-    alertLogin.classList.add("hidden");
-  }
+  if (STATE.mantenimiento) alertLogin.classList.remove("hidden");
+  else alertLogin.classList.add("hidden");
 }
 
 function cargarDatalistPredios() {
@@ -119,6 +144,49 @@ function cargarDatalistPredios() {
 }
 
 // ============================================================================
+// FORMATEO DE FECHA ARGENTINA (DD/MM/YYYY) Y GENERACIÓN DE ID OFICIAL R5-...
+// ============================================================================
+function formatearFechaArg(fechaIso) {
+  if (!fechaIso) return "";
+  if (fechaIso.includes("/")) return fechaIso;
+  const partes = fechaIso.split("-");
+  if (partes.length !== 3) return fechaIso;
+  return `${partes[2]}/${partes[1]}/${partes[0]}`;
+}
+
+function generarIdServicioOficial(dependencia, fechaIso) {
+  // Extrae prefijo de 4 letras de la dependencia (ej. "Comisaria Olta" -> "COMI", "Chamical" -> "CHAM")
+  const limpia = String(dependencia || "UR5")
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-zA-Z]/g, "").toUpperCase();
+  const prefijoDep = (limpia.substring(0, 4) || "DEP0").padEnd(4, "X");
+
+  // Fecha en formato DDMMAA (ej. "2026-12-12" -> "121226")
+  let dd = "01", mm = "01", aa = "26";
+  if (fechaIso && fechaIso.includes("-")) {
+    const [anio, mes, dia] = fechaIso.split("-");
+    dd = dia.padStart(2, "0");
+    mm = mes.padStart(2, "0");
+    aa = anio.slice(-2);
+  }
+  const basePrefijo = `R5-${prefijoDep}-${dd}${mm}${aa}-`;
+
+  // Buscar el correlativo más alto existente con ese mismo prefijo
+  let maxNum = 0;
+  STATE.servicios.forEach(s => {
+    const idExist = String(s["ID Servicio"] || "").trim();
+    if (idExist.startsWith(basePrefijo)) {
+      const resto = idExist.slice(basePrefijo.length).split("_")[0];
+      const num = parseInt(resto, 10);
+      if (!isNaN(num) && num > maxNum) maxNum = num;
+    }
+  });
+
+  const siguiente = String(maxNum + 1).padStart(2, "0");
+  return `${basePrefijo}${siguiente}`;
+}
+
+// ============================================================================
 // AUTENTICACIÓN, ROLES Y CONTRASEÑAS
 // ============================================================================
 function procesarLogin(e) {
@@ -130,7 +198,7 @@ function procesarLogin(e) {
 
   const usr = STATE.usuarios.find(u => String(u.dni || u.DNI || "").replace(/\D/g, "").trim() === dni);
   if (!usr) {
-    errEl.innerText = "❌ DNI no registrado en el sistema.";
+    errEl.innerText = "DNI no registrado en el sistema.";
     return;
   }
 
@@ -138,28 +206,26 @@ function procesarLogin(e) {
   const claveProv = String(usr["clave"] || usr["Clave"] || "1234").trim();
   const rol = String(usr.rol || usr.Rol || "Colaborador").trim();
 
-  // Verificar modo mantenimiento
   if (STATE.mantenimiento && rol.toLowerCase() !== "administrador") {
-    errEl.innerText = "🛠️ Sistema en Mantenimiento. Solo el Administrador puede ingresar.";
+    errEl.innerText = "Sistema en Mantenimiento. Solo el Administrador puede ingresar.";
     return;
   }
 
-  // Validar contraseña
   if (clavePers !== "") {
     if (pass !== clavePers) {
-      errEl.innerText = "❌ Contraseña incorrecta.";
+      errEl.innerText = "Contraseña incorrecta.";
       return;
     }
     iniciarSesionUsuario(usr);
   } else {
     if (pass !== claveProv) {
-      errEl.innerText = "❌ Clave provisoria incorrecta.";
+      errEl.innerText = "Clave provisoria incorrecta.";
       return;
     }
-    // Obligar cambio de clave
     STATE.usuario = usr;
     document.getElementById("view-login").classList.add("hidden");
     document.getElementById("view-cambiar-clave").classList.remove("hidden");
+    activarIconos();
   }
 }
 
@@ -168,7 +234,7 @@ async function guardarNuevaClavePersonal(e) {
   const p1 = document.getElementById("new-pass-1").value.trim();
   const p2 = document.getElementById("new-pass-2").value.trim();
   if (p1 !== p2) {
-    alert("Las contraseñas no coinciden.");
+    notificar("Las contraseñas no coinciden.", "warn");
     return;
   }
   mostrarLoader("Guardando nueva contraseña...");
@@ -183,9 +249,10 @@ async function guardarNuevaClavePersonal(e) {
   if (res.status === "success") {
     STATE.usuario["clave personal"] = p1;
     document.getElementById("view-cambiar-clave").classList.add("hidden");
+    notificar("Contraseña personal actualizada.", "success");
     iniciarSesionUsuario(STATE.usuario);
   } else {
-    alert("Error: " + res.message);
+    notificar("Error: " + res.message, "error");
   }
 }
 
@@ -199,13 +266,14 @@ function iniciarSesionUsuario(usr) {
   const nombre = usr.nombre || usr.Nombre || "Usuario";
   const rol = usr.rol || usr.Rol || "Colaborador";
   const dep = usr.dependencia || usr.Dependencia || "-";
-  const reg = usr.regional || usr.Regional || "Unidad Regional Quinta";
+  const reg = usr.regional || usr.Regional || "Regional Quinta";
 
-  document.getElementById("user-info-text").innerText = `👮‍♂️ ${nombre} (${rol})`;
+  document.getElementById("user-info-text").innerText = `${nombre} (${rol})`;
   document.getElementById("user-dep-text").innerText = `${reg} — ${dep}`;
 
   construirMenuPorRol(rol);
   refrescarVistasUsuarioLogueado();
+  notificar(`Bienvenido/a, ${nombre}`, "success");
 }
 
 function cerrarSesion() {
@@ -223,35 +291,35 @@ function construirMenuPorRol(rol) {
 
   if (r === "administrador") {
     tabs = [
-      { id: "tab-admin", label: "🏛️ Gestión Central" },
-      { id: "tab-asistencias", label: "👮‍♂️ Asistencias" },
-      { id: "tab-enlaces", label: "📲 Enlaces / QR" },
-      { id: "tab-cargar", label: "📝 Cargar Servicio" },
-      { id: "tab-config", label: "⚙️ Configuración" }
+      { id: "tab-admin", icon: "landmark", label: "Gestión Central" },
+      { id: "tab-asistencias", icon: "folder-check", label: "Asistencias" },
+      { id: "tab-enlaces", icon: "qr-code", label: "Enlaces / QR" },
+      { id: "tab-cargar", icon: "file-plus-2", label: "Cargar Servicio" },
+      { id: "tab-config", icon: "settings", label: "Configuración" }
     ];
   } else if (r === "observador") {
     tabs = [
-      { id: "tab-admin", label: "🏛️ Consulta Regional" },
-      { id: "tab-asistencias", label: "👮‍♂️ Asistencias" }
+      { id: "tab-admin", icon: "landmark", label: "Consulta Regional" },
+      { id: "tab-asistencias", icon: "folder-check", label: "Asistencias" }
     ];
   } else {
-    // Colaborador
     tabs = [
-      { id: "tab-cargar", label: "📝 Nuevo Servicio" },
-      { id: "tab-mis-servicios", label: "📋 Mis Servicios" },
-      { id: "tab-enlaces", label: "📲 Asistencia / QR" }
+      { id: "tab-cargar", icon: "file-plus-2", label: "Nuevo Servicio" },
+      { id: "tab-mis-servicios", icon: "folder-kanban", label: "Mis Servicios" },
+      { id: "tab-enlaces", icon: "qr-code", label: "Asistencia / QR" }
     ];
   }
 
   nav.innerHTML = tabs.map((t, i) => `
     <button class="nav-tab ${i === 0 ? "active" : ""}" onclick="seleccionarTab('${t.id}', this)">
-      ${t.label}
+      <i data-lucide="${t.icon}" class="icon-sm"></i> ${t.label}
     </button>
   `).join("");
 
   if (tabs.length > 0) {
     seleccionarTab(tabs[0].id, nav.querySelector(".nav-tab"));
   }
+  activarIconos();
 }
 
 function seleccionarTab(tabId, btnEl) {
@@ -268,10 +336,11 @@ function refrescarVistasUsuarioLogueado() {
 
   recalcularTodo();
   renderizarMisServicios();
-  renderizarPanelAdmin();
-  renderizarEnlacesAsistencia();
-  renderizarTablaAsistencias();
+  renderizarPanelAdmin(true);
+  poblarSelectorEnlaces();
+  renderizarCarpetasAsistencias();
   renderizarConfiguracionYUsuarios();
+  activarIconos();
 }
 
 // ============================================================================
@@ -287,15 +356,15 @@ function renderizarDiasHorario() {
     html += `
       <div class="grid-3" style="background:#f8fafc; padding:10px; border-radius:8px; border:1px solid #e2e8f0; margin-bottom:8px;">
         <div class="form-group" style="margin:0;">
-          <label>📅 Fecha Día ${i} *</label>
+          <label>Fecha Día ${i} *</label>
           <input type="date" id="dia-fecha-${i}" value="${hoy}" onchange="recalcularTodo()" />
         </div>
         <div class="form-group" style="margin:0;">
-          <label>🕒 Hora Inicio Día ${i}</label>
+          <label>Hora Inicio Día ${i}</label>
           <input type="time" id="dia-ini-${i}" value="22:00" onchange="recalcularTodo()" />
         </div>
         <div class="form-group" style="margin:0;">
-          <label>🕔 Hora Fin Día ${i}</label>
+          <label>Hora Fin Día ${i}</label>
           <input type="time" id="dia-fin-${i}" value="06:00" onchange="recalcularTodo()" />
         </div>
       </div>
@@ -311,7 +380,7 @@ function calcularHorasEntre(hIni, hFin) {
   const [hf, mf] = hFin.split(":").map(Number);
   let minIni = hi * 60 + mi;
   let minFin = hf * 60 + mf;
-  if (minFin <= minIni) minFin += 24 * 60; // Cruza medianoche
+  if (minFin <= minIni) minFin += 24 * 60;
   return Math.max(1, Math.round(((minFin - minIni) / 60) * 10) / 10);
 }
 
@@ -363,6 +432,7 @@ function buscarPersonaPorDni(tipo) {
       document.getElementById("pag-cuil").value = hallado.cuil || "";
       actualizarVistaPrevia();
     }
+    notificar("Datos completados desde agenda.", "info");
   }
 }
 
@@ -383,7 +453,6 @@ function obtenerResumenCalculo() {
     detallesDias.push({ dia: i, fecha: f, inicio: hi, fin: hf, horas: hrs });
   }
 
-  // Mostrar tarjetas según duración máxima
   const cardTriple = document.getElementById("card-turno-triple");
   const cardDoble = document.getElementById("card-turno-doble");
 
@@ -414,7 +483,6 @@ function obtenerResumenCalculo() {
   const totalJefes = jTriple + jDoble + jSimple;
   const totalSubs  = sTriple + sDoble + sSimple;
 
-  // Módulos equivalentes (Triple = 3, Doble = 2, Simple = 1)
   const modulosJefe = (jTriple * 3) + (jDoble * 2) + (jSimple * 1);
   const modulosSub  = (sTriple * 3) + (sDoble * 2) + (sSimple * 1);
 
@@ -433,19 +501,12 @@ function obtenerResumenCalculo() {
   const montoTotal       = montoAdicionales + montoCombustible + montoCanon;
 
   return {
-    cantDias,
-    maxHorasDia,
-    detallesDias,
-    jTriple, sTriple,
-    jDoble, sDoble,
-    jSimple, sSimple,
+    cantDias, maxHorasDia, detallesDias,
+    jTriple, sTriple, jDoble, sDoble, jSimple, sSimple,
     totalJefes, totalSubs,
     cantMoviles, kmMovil, litrosGasoil,
     cantMotos, kmMotos, litrosNafta,
-    montoAdicionales,
-    montoCombustible,
-    montoCanon,
-    montoTotal
+    montoAdicionales, montoCombustible, montoCanon, montoTotal
   };
 }
 
@@ -457,7 +518,7 @@ function recalcularTodo() {
   const calc = obtenerResumenCalculo();
 
   document.getElementById("resumen-horas-banner").innerHTML = `
-    ⏱️ Duración máxima por jornada: <b>${calc.maxHorasDia} hs</b> | Días: <b>${calc.cantDias}</b> | Total Efectivos: <b>${calc.totalJefes + calc.totalSubs}</b> (${calc.totalJefes} Jefes, ${calc.totalSubs} Subalternos)
+    <i data-lucide="clock" class="icon-sm"></i> Duración máxima por jornada: <b>${calc.maxHorasDia} hs</b> | Días: <b>${calc.cantDias}</b> | Total Efectivos: <b>${calc.totalJefes + calc.totalSubs}</b> (${calc.totalJefes} Jefes, ${calc.totalSubs} Subalternos)
   `;
 
   document.getElementById("monto-total-display").innerText = formatearMoneda(calc.montoTotal);
@@ -465,6 +526,7 @@ function recalcularTodo() {
     `Adicionales: ${formatearMoneda(calc.montoAdicionales)} | Combustible: ${formatearMoneda(calc.montoCombustible)} | Canon Recursos: ${formatearMoneda(calc.montoCanon)}`;
 
   actualizarVistaPrevia();
+  activarIconos();
 }
 
 function actualizarVistaPrevia() {
@@ -476,11 +538,12 @@ function actualizarVistaPrevia() {
   const pag = document.getElementById("pag-nombre").value.trim() || org;
   const pagCuil = document.getElementById("pag-cuil").value.trim() || orgCuil;
   const dep = STATE.usuario ? (STATE.usuario.dependencia || STATE.usuario.Dependencia || "-") : "-";
+  const idPreview = generarIdServicioOficial(dep, calc.detallesDias[0]?.fecha);
 
-  const diasTxt = calc.detallesDias.map(d => `Día ${d.dia}: ${d.fecha} (${d.inicio} a ${d.fin})`).join(" | ");
+  const diasTxt = calc.detallesDias.map(d => `Día ${d.dia}: ${formatearFechaArg(d.fecha)} (${d.inicio} a ${d.fin})`).join(" | ");
 
   document.getElementById("vista-previa-expediente").innerHTML = `
-    <b>👁️ VISTA PREVIA DEL EXPEDIENTE A GENERAR:</b><br>
+    <b>VISTA PREVIA DEL EXPEDIENTE (${idPreview}):</b><br>
     • <b>Dependencia Solicitante:</b> ${dep}<br>
     • <b>Evento y Predio:</b> ${tipo} — <i>${predio}</i><br>
     • <b>Cronograma:</b> ${diasTxt}<br>
@@ -521,11 +584,11 @@ async function enviarSolicitudServicio() {
   const calc = obtenerResumenCalculo();
 
   if (!predio || !org || orgCuil.length !== 11) {
-    alert("⚠️ Completá Predio, Organizador y un CUIL válido de 11 dígitos.");
+    notificar("Completá Predio, Organizador y un CUIL válido de 11 dígitos.", "warn");
     return;
   }
   if (calc.totalJefes + calc.totalSubs === 0) {
-    alert("⚠️ Debés asignar al menos 1 efectivo policial.");
+    notificar("Debés asignar al menos 1 efectivo policial.", "warn");
     return;
   }
 
@@ -535,13 +598,12 @@ async function enviarSolicitudServicio() {
     const adjComp = await leerArchivoBase64("file-comp");
     const adjCont = await leerArchivoBase64("file-cont");
 
-    const now = new Date();
-    const baseId = `SRV-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}-${Math.floor(1000 + Math.random() * 9000)}`;
-
     const dep = STATE.usuario.dependencia || STATE.usuario.Dependencia || "";
-    const reg = STATE.usuario.regional || STATE.usuario.Regional || "Unidad Regional Quinta";
+    const reg = STATE.usuario.regional || STATE.usuario.Regional || "Regional Quinta";
     const tipo = document.getElementById("srv-tipo").value;
     const obs = document.getElementById("srv-obs").value.trim();
+
+    const baseId = generarIdServicioOficial(dep, calc.detallesDias[0]?.fecha);
 
     for (let idx = 0; idx < calc.detallesDias.length; idx++) {
       const d = calc.detallesDias[idx];
@@ -552,7 +614,7 @@ async function enviarSolicitudServicio() {
         id_servicio: idDia,
         regional: reg,
         dependencia: dep,
-        fecha_evento: d.fecha,
+        fecha_evento: formatearFechaArg(d.fecha),
         tipo_evento: tipo,
         organizador: org,
         cuil_organizador: orgCuil,
@@ -603,19 +665,128 @@ async function enviarSolicitudServicio() {
       detalle: `Expediente ${baseId} (${tipo} - ${predio})`
     });
 
-    alert(`✅ ¡Solicitud ${baseId} enviada correctamente!`);
+    notificar(`Solicitud ${baseId} enviada correctamente.`, "success");
     await recargarTodo();
   } catch (err) {
     console.error(err);
-    alert("Error al enviar la solicitud.");
+    notificar("Error al enviar la solicitud.", "error");
   } finally {
     ocultarLoader();
   }
 }
 
 // ============================================================================
-// VISTAS DE LISTADOS (MIS SERVICIOS, ADMIN, ENLACES, ASISTENCIAS)
+// TARJETAS COMPACTAS DESPLEGABLES Y PAGINACIÓN (MIS SERVICIOS Y ADMIN)
 // ============================================================================
+function renderizarPaginacion(contenedorId, totalItems, paginaActual, callbackNombre) {
+  const cont = document.getElementById(contenedorId);
+  const totalPaginas = Math.max(1, Math.ceil(totalItems / ITEMS_POR_PAGINA));
+  if (totalPaginas <= 1) {
+    cont.innerHTML = "";
+    return;
+  }
+  cont.innerHTML = `
+    <button class="btn btn-outline" style="padding:5px 10px; font-size:0.78rem;" ${paginaActual <= 1 ? "disabled" : ""} onclick="${callbackNombre}(${paginaActual - 1})">
+      ← Anterior
+    </button>
+    <span class="page-info">Página ${paginaActual} de ${totalPaginas} (${totalItems} registros)</span>
+    <button class="btn btn-outline" style="padding:5px 10px; font-size:0.78rem;" ${paginaActual >= totalPaginas ? "disabled" : ""} onclick="${callbackNombre}(${paginaActual + 1})">
+      Siguiente →
+    </button>
+  `;
+}
+
+function cambiarPaginaMisServicios(nuevaPag) {
+  paginaMisServicios = nuevaPag;
+  renderizarMisServicios();
+}
+
+function cambiarPaginaAdmin(nuevaPag) {
+  paginaAdmin = nuevaPag;
+  renderizarPanelAdmin(false);
+}
+
+function cambiarPaginaAsistencias(nuevaPag) {
+  paginaAsistencias = nuevaPag;
+  renderizarCarpetasAsistencias();
+}
+
+function toggleAcordeon(elHeader) {
+  const item = elHeader.closest(".accordion-item");
+  item.classList.toggle("open");
+}
+
+function tarjetaAcordeonServicioHTML(s, mostrarControlesAdmin) {
+  const id = s["ID Servicio"] || "-";
+  const estado = s["Estado Central"] || "🟡 Pendiente";
+  const claseEst = estado.includes("Aprobado") ? "est-aprobado" : (estado.includes("Rechazado") ? "est-rechazado" : "est-pendiente");
+  const monto = formatearMoneda(parseFloat(String(s["Monto Total"] || "0").replace(/[^0-9.-]/g, "")) || 0);
+
+  const linksAdj = [];
+  if (s["Enlace Habilitación"]) linksAdj.push(`<a href="${s["Enlace Habilitación"]}" target="_blank" class="btn btn-outline" style="padding:4px 8px; font-size:0.75rem;"><i data-lucide="file-text" class="icon-xs"></i> Habilitación</a>`);
+  if (s["Enlace Comprobante"]) linksAdj.push(`<a href="${s["Enlace Comprobante"]}" target="_blank" class="btn btn-outline" style="padding:4px 8px; font-size:0.75rem;"><i data-lucide="receipt" class="icon-xs"></i> Comprobante</a>`);
+  if (s["Enlace Contrato"]) linksAdj.push(`<a href="${s["Enlace Contrato"]}" target="_blank" class="btn btn-outline" style="padding:4px 8px; font-size:0.75rem;"><i data-lucide="file-check" class="icon-xs"></i> Contrato</a>`);
+
+  const botonesAccion = mostrarControlesAdmin ? `
+    <button class="btn btn-success" style="padding:6px 12px; font-size:0.8rem;" onclick="cambiarEstadoAdmin('${id}', 'aprobar_servicio')">
+      <i data-lucide="check" class="icon-xs"></i> Aprobar
+    </button>
+    <button class="btn btn-danger" style="padding:6px 12px; font-size:0.8rem;" onclick="cambiarEstadoAdmin('${id}', 'rechazar_servicio')">
+      <i data-lucide="x" class="icon-xs"></i> Rechazar
+    </button>
+    <button class="btn btn-primary" style="padding:6px 12px; font-size:0.8rem;" onclick="descargarPdfLiquidacion('${id}')">
+      <i data-lucide="download" class="icon-xs"></i> PDF Liquidación
+    </button>
+  ` : `
+    <button class="btn btn-primary" style="padding:6px 12px; font-size:0.8rem;" onclick="descargarPdfLiquidacion('${id}')">
+      <i data-lucide="download" class="icon-xs"></i> Descargar PDF
+    </button>
+  `;
+
+  return `
+    <div class="accordion-item ${claseEst}">
+      <div class="accordion-header" onclick="toggleAcordeon(this)">
+        <div class="accordion-main-info">
+          <div class="accordion-top-line">
+            <span class="accordion-id">${id}</span>
+            <span class="accordion-dep">${s["Dependencia"] || "-"}</span>
+            <span style="font-weight:600; font-size:0.82rem; color:#1e293b;">${s["Tipo de Evento"] || "-"}</span>
+          </div>
+          <div class="accordion-sub-line">
+            📅 ${formatearFechaArg(s["Fecha Evento"] || "-")} (${s["Horario"] || "-"}) · 📍 ${s["Ubicación Predio"] || "-"} · 👤 ${s["Organizador"] || "-"}
+          </div>
+        </div>
+        <div class="accordion-right">
+          <div>
+            <div style="font-weight:700; font-size:0.78rem;">${estado}</div>
+            <div style="font-weight:800; color:#1e7e34; font-size:0.9rem;">${monto}</div>
+          </div>
+          <i data-lucide="chevron-down" class="icon-sm chevron-icon"></i>
+        </div>
+      </div>
+
+      <div class="accordion-body">
+        <div class="grid-2" style="font-size:0.82rem; color:#334155; margin-bottom:8px;">
+          <div>
+            <b>Organizador:</b> ${s["Organizador"] || "-"} (CUIL: ${s["CUIL Organizador"] || "-"})<br>
+            <b>Pagador:</b> ${s["Pagador"] || "-"} (CUIL: ${s["CUIL Pagador"] || "-"})<br>
+            <b>Observaciones:</b> ${s["Observaciones"] || "Sin observaciones"}
+          </div>
+          <div>
+            <b>Efectivos:</b> ${s["Cant Jefes"] || 0} Jefes / ${s["Cant Subalternos"] || 0} Subalternos<br>
+            <b>Recursos:</b> ${s["Cant Moviles"] || 0} Móviles (${s["Litros Combustible"] || 0} L) | ${s["Cant Motos"] || 0} Motos (${s["Litros Nafta"] || 0} L)<br>
+            <b>Desglose:</b> Adic. $${s["Monto Adicionales"] || 0} | Comb. $${s["Monto Combustible"] || 0} | Canon $${s["Monto Canon Recursos"] || 0}
+          </div>
+        </div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; padding-top:8px; border-top:1px solid #e2e8f0;">
+          ${linksAdj.join("")}
+          ${botonesAccion}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 function renderizarMisServicios() {
   const cont = document.getElementById("lista-mis-servicios");
   if (!STATE.usuario) return;
@@ -623,39 +794,58 @@ function renderizarMisServicios() {
   const miDep = String(STATE.usuario.dependencia || STATE.usuario.Dependencia || "").trim().toLowerCase();
   const filtro = (document.getElementById("filtro-mis-servicios")?.value || "").toLowerCase();
 
-  // Cada usuario con su DNI solo ve los servicios de su dependencia
   const propios = STATE.servicios.filter(s => {
     const depSrv = String(s["Dependencia"] || "").trim().toLowerCase();
-    const coincideDep = depSrv === miDep;
     const texto = `${s["ID Servicio"]} ${s["Tipo de Evento"]} ${s["Organizador"]} ${s["Ubicación Predio"]}`.toLowerCase();
-    return coincideDep && texto.includes(filtro);
+    return depSrv === miDep && texto.includes(filtro);
   }).reverse();
 
   if (propios.length === 0) {
     cont.innerHTML = `<p style="color:#64748b; text-align:center; padding:16px;">No hay servicios registrados en tu dependencia.</p>`;
+    document.getElementById("paginacion-mis-servicios").innerHTML = "";
     return;
   }
 
-  cont.innerHTML = propios.map(s => tarjetaServicioHTML(s, false)).join("");
+  const inicio = (paginaMisServicios - 1) * ITEMS_POR_PAGINA;
+  const paginaItems = propios.slice(inicio, inicio + ITEMS_POR_PAGINA);
+
+  cont.innerHTML = paginaItems.map(s => tarjetaAcordeonServicioHTML(s, false)).join("");
+  renderizarPaginacion("paginacion-mis-servicios", propios.length, paginaMisServicios, "cambiarPaginaMisServicios");
+  activarIconos();
 }
 
-function renderizarPanelAdmin() {
+function animarNumeroKPI(elId, valorFinal, esMoneda = false) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  const duracion = 450;
+  const pasos = 20;
+  let actual = 0;
+  const incremento = valorFinal / pasos;
+  const timer = setInterval(() => {
+    actual += incremento;
+    if (actual >= valorFinal) {
+      actual = valorFinal;
+      clearInterval(timer);
+    }
+    el.innerText = esMoneda ? formatearMoneda(actual) : Math.round(actual);
+  }, duracion / pasos);
+}
+
+function renderizarPanelAdmin(animarKpis = false) {
   const cont = document.getElementById("admin-lista-servicios");
   if (!STATE.usuario) return;
 
   const rol = String(STATE.usuario.rol || STATE.usuario.Rol || "").toLowerCase();
   const esAdmin = rol === "administrador";
 
-  // Poblar selector de dependencias
   const selDep = document.getElementById("admin-filtro-dep");
   const valorActualDep = selDep.value || "TODAS";
   const deps = new Set();
   STATE.servicios.forEach(s => { if (s["Dependencia"]) deps.add(s["Dependencia"]); });
-  selDep.innerHTML = `<option value="TODAS">🌐 Todas las Dependencias (Vista Regional)</option>` +
+  selDep.innerHTML = `<option value="TODAS">Todas las Dependencias (Vista Regional)</option>` +
     Array.from(deps).sort().map(d => `<option value="${d}">${d}</option>`).join("");
   selDep.value = Array.from(deps).includes(valorActualDep) ? valorActualDep : "TODAS";
 
-  // KPIs globales
   const total = STATE.servicios.length;
   const pend = STATE.servicios.filter(s => String(s["Estado Central"]).includes("Pendiente")).length;
   const aprob = STATE.servicios.filter(s => String(s["Estado Central"]).includes("Aprobado")).length;
@@ -663,10 +853,17 @@ function renderizarPanelAdmin() {
     .filter(s => String(s["Estado Central"]).includes("Aprobado"))
     .reduce((acc, s) => acc + (parseFloat(String(s["Monto Total"] || "0").replace(/[^0-9.-]/g, "")) || 0), 0);
 
-  document.getElementById("kpi-total").innerText = total;
-  document.getElementById("kpi-pendientes").innerText = pend;
-  document.getElementById("kpi-aprobados").innerText = aprob;
-  document.getElementById("kpi-recaudacion").innerText = formatearMoneda(rec);
+  if (animarKpis) {
+    animarNumeroKPI("kpi-total", total, false);
+    animarNumeroKPI("kpi-pendientes", pend, false);
+    animarNumeroKPI("kpi-aprobados", aprob, false);
+    animarNumeroKPI("kpi-recaudacion", rec, true);
+  } else {
+    document.getElementById("kpi-total").innerText = total;
+    document.getElementById("kpi-pendientes").innerText = pend;
+    document.getElementById("kpi-aprobados").innerText = aprob;
+    document.getElementById("kpi-recaudacion").innerText = formatearMoneda(rec);
+  }
 
   const fDep = selDep.value;
   const fEst = document.getElementById("admin-filtro-estado").value;
@@ -679,57 +876,20 @@ function renderizarPanelAdmin() {
     return blob.includes(fTxt);
   }).reverse();
 
+  document.getElementById("contador-resultados-admin").innerText = `${filtrados.length} expedientes encontrados`;
+
   if (filtrados.length === 0) {
     cont.innerHTML = `<p style="color:#64748b; text-align:center; padding:16px;">No hay expedientes con los filtros seleccionados.</p>`;
+    document.getElementById("paginacion-admin").innerHTML = "";
     return;
   }
 
-  cont.innerHTML = filtrados.map(s => tarjetaServicioHTML(s, esAdmin)).join("");
-}
+  const inicio = (paginaAdmin - 1) * ITEMS_POR_PAGINA;
+  const paginaItems = filtrados.slice(inicio, inicio + ITEMS_POR_PAGINA);
 
-function tarjetaServicioHTML(s, mostrarControlesAdmin) {
-  const id = s["ID Servicio"] || "-";
-  const estado = s["Estado Central"] || "🟡 Pendiente";
-  const monto = formatearMoneda(parseFloat(String(s["Monto Total"] || "0").replace(/[^0-9.-]/g, "")) || 0);
-
-  const linksAdj = [];
-  if (s["Enlace Habilitación"]) linksAdj.push(`<a href="${s["Enlace Habilitación"]}" target="_blank" class="btn btn-outline" style="padding:4px 8px; font-size:0.75rem;">📄 Habilitación</a>`);
-  if (s["Enlace Comprobante"]) linksAdj.push(`<a href="${s["Enlace Comprobante"]}" target="_blank" class="btn btn-outline" style="padding:4px 8px; font-size:0.75rem;">🧾 Comprobante</a>`);
-  if (s["Enlace Contrato"]) linksAdj.push(`<a href="${s["Enlace Contrato"]}" target="_blank" class="btn btn-outline" style="padding:4px 8px; font-size:0.75rem;">📑 Contrato</a>`);
-
-  const botonesAdmin = mostrarControlesAdmin ? `
-    <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; border-top:1px solid #f1f5f9; padding-top:8px;">
-      <button class="btn btn-success" style="padding:6px 12px; font-size:0.8rem;" onclick="cambiarEstadoAdmin('${id}', 'aprobar_servicio')">🟢 Aprobar</button>
-      <button class="btn btn-danger" style="padding:6px 12px; font-size:0.8rem;" onclick="cambiarEstadoAdmin('${id}', 'rechazar_servicio')">🔴 Rechazar</button>
-      <button class="btn btn-primary" style="padding:6px 12px; font-size:0.8rem;" onclick="descargarPdfLiquidacion('${id}')">📥 PDF Liquidación</button>
-    </div>
-  ` : `
-    <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; border-top:1px solid #f1f5f9; padding-top:8px;">
-      <button class="btn btn-primary" style="padding:6px 12px; font-size:0.8rem;" onclick="descargarPdfLiquidacion('${id}')">📥 Descargar PDF</button>
-    </div>
-  `;
-
-  return `
-    <div class="card" style="padding:12px; border-left:4px solid ${estado.includes("Aprobado") ? "#1e7e34" : (estado.includes("Rechazado") ? "#dc2626" : "#d97706")};">
-      <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:6px;">
-        <div>
-          <strong style="color:#002060; font-size:0.95rem;">${id}</strong> · <span style="font-weight:600;">${s["Dependencia"] || "-"}</span>
-          <div style="font-size:0.84rem; color:#334155; margin-top:2px;">
-            <b>${s["Tipo de Evento"] || "-"}</b> en <i>${s["Ubicación Predio"] || "-"}</i>
-          </div>
-        </div>
-        <div style="text-align:right;">
-          <span style="font-weight:700; font-size:0.84rem;">${estado}</span>
-          <div style="font-weight:800; color:#1e7e34; font-size:0.95rem;">${monto}</div>
-        </div>
-      </div>
-      <div style="font-size:0.8rem; color:#64748b; margin-top:6px;">
-        📅 ${s["Fecha Evento"] || "-"} (${s["Horario"] || "-"}) · 👤 Org: ${s["Organizador"] || "-"} · 👮‍♂️ ${s["Cant Jefes"] || 0}J / ${s["Cant Subalternos"] || 0}S
-      </div>
-      ${linksAdj.length > 0 ? `<div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">${linksAdj.join("")}</div>` : ""}
-      ${botonesAdmin}
-    </div>
-  `;
+  cont.innerHTML = paginaItems.map(s => tarjetaAcordeonServicioHTML(s, esAdmin)).join("");
+  renderizarPaginacion("paginacion-admin", filtrados.length, paginaAdmin, "cambiarPaginaAdmin");
+  activarIconos();
 }
 
 async function cambiarEstadoAdmin(idServicio, accion) {
@@ -743,89 +903,251 @@ async function cambiarEstadoAdmin(idServicio, accion) {
       accion: accion === "aprobar_servicio" ? "Aprobación Central" : "Rechazo Central",
       detalle: `Expediente ${idServicio}`
     });
+    notificar(`Expediente ${idServicio} actualizado.`, "success");
     await recargarTodo();
   } else {
     ocultarLoader();
-    alert("Error: " + res.message);
+    notificar("Error: " + res.message, "error");
   }
 }
 
 // ============================================================================
-// ENLACES DE ASISTENCIA DIGITAL Y WHATSAPP
+// ENLACES DE ASISTENCIA DIGITAL Y WHATSAPP (CON SELECTOR DE EVENTO)
 // ============================================================================
-function renderizarEnlacesAsistencia() {
-  const cont = document.getElementById("lista-enlaces-aprobados");
-  if (!STATE.usuario) return;
+function poblarSelectorEnlaces() {
+  const sel = document.getElementById("select-servicio-enlace");
+  if (!sel || !STATE.usuario) return;
 
   const rol = String(STATE.usuario.rol || STATE.usuario.Rol || "").toLowerCase();
   const miDep = String(STATE.usuario.dependencia || STATE.usuario.Dependencia || "").trim().toLowerCase();
+  const filtroTxt = (document.getElementById("filtro-select-enlace")?.value || "").toLowerCase();
 
   const aprobados = STATE.servicios.filter(s => {
     const esAprob = String(s["Estado Central"] || "").includes("Aprobado");
     if (!esAprob) return false;
-    if (rol === "administrador") return true;
-    return String(s["Dependencia"] || "").trim().toLowerCase() === miDep;
+    if (rol !== "administrador" && String(s["Dependencia"] || "").trim().toLowerCase() !== miDep) return false;
+    const blob = `${s["ID Servicio"]} ${s["Tipo de Evento"]} ${s["Ubicación Predio"]} ${s["Dependencia"]}`.toLowerCase();
+    return blob.includes(filtroTxt);
   }).reverse();
 
   if (aprobados.length === 0) {
-    cont.innerHTML = `<p style="color:#64748b; text-align:center; padding:14px;">No hay servicios aprobados disponibles para asistencia.</p>`;
+    sel.innerHTML = `<option value="">-- No hay servicios aprobados disponibles --</option>`;
+    document.getElementById("contenedor-enlace-seleccionado").innerHTML =
+      `<p style="color:#64748b; text-align:center; padding:16px;">No se encontraron servicios aprobados.</p>`;
     return;
   }
 
-  cont.innerHTML = aprobados.map(s => {
+  const prevVal = sel.value;
+  sel.innerHTML = aprobados.map(s => {
     const id = s["ID Servicio"];
-    const urlAsist = s["Enlace Asistencia"] || `${URL_APPS_SCRIPT}?id_servicio=${encodeURIComponent(id)}`;
-    const qrImg = `https://api.qrserver.com/v1/create-qr-code/?size=140x140&data=${encodeURIComponent(urlAsist)}`;
-    const msgWa = encodeURIComponent(`👮‍♂️ *POLICÍA DE LA RIOJA - ASISTENCIA DIGITAL*\nServicio: *${id}* (${s["Tipo de Evento"]})\nPredio: ${s["Ubicación Predio"]}\nFecha: ${s["Fecha Evento"]} (${s["Horario"]})\n\n📲 Registrá tu asistencia y firma aquí:\n${urlAsist}`);
+    return `<option value="${id}">${id} — ${s["Tipo de Evento"]} (${formatearFechaArg(s["Fecha Evento"])}) [${s["Dependencia"]}]</option>`;
+  }).join("");
+
+  if (aprobados.some(s => s["ID Servicio"] === prevVal)) {
+    sel.value = prevVal;
+  }
+  mostrarTarjetaEnlaceSeleccionado();
+}
+
+function mostrarTarjetaEnlaceSeleccionado() {
+  const sel = document.getElementById("select-servicio-enlace");
+  const cont = document.getElementById("contenedor-enlace-seleccionado");
+  const id = sel?.value;
+  if (!id) {
+    cont.innerHTML = "";
+    return;
+  }
+
+  const s = STATE.servicios.find(item => item["ID Servicio"] === id);
+  if (!s) return;
+
+  const urlAsist = s["Enlace Asistencia"] || `${URL_APPS_SCRIPT}?id_servicio=${encodeURIComponent(id)}`;
+  const qrImg = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(urlAsist)}`;
+  const msgWa = encodeURIComponent(`👮‍♂️ *POLICÍA DE LA RIOJA - ASISTENCIA DIGITAL*\nServicio: *${id}* (${s["Tipo de Evento"]})\nPredio: ${s["Ubicación Predio"]}\nFecha: ${formatearFechaArg(s["Fecha Evento"])} (${s["Horario"]})\n\n📲 Registrá tu asistencia y firma aquí:\n${urlAsist}`);
+
+  cont.innerHTML = `
+    <div class="card anim-fade-in" style="background:#f8fafc; border-left:5px solid #002060; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:16px;">
+      <div style="flex:1; min-width:240px;">
+        <div style="font-size:1.05rem; font-weight:800; color:#002060;">${id} — ${s["Tipo de Evento"]}</div>
+        <div style="font-size:0.85rem; color:#334155; margin:6px 0;">
+          🏛️ <b>Dependencia:</b> ${s["Dependencia"] || "-"}<br>
+          📍 <b>Predio:</b> ${s["Ubicación Predio"] || "-"}<br>
+          📅 <b>Fecha y Horario:</b> ${formatearFechaArg(s["Fecha Evento"])} (${s["Horario"] || "-"})<br>
+          👮‍♂️ <b>Dotación:</b> ${s["Cant Jefes"] || 0} Jefes / ${s["Cant Subalternos"] || 0} Subalternos
+        </div>
+        <div style="background:#ffffff; border:1px solid #cbd5e1; border-radius:6px; padding:6px 10px; font-size:0.75rem; color:#475569; word-break:break-all; margin:8px 0;">
+          ${urlAsist}
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+          <a href="https://wa.me/?text=${msgWa}" target="_blank" class="btn btn-whatsapp">
+            <i data-lucide="share-2" class="icon-sm"></i> Enviar por WhatsApp
+          </a>
+          <button class="btn btn-primary" onclick="navigator.clipboard.writeText('${urlAsist}'); notificar('Enlace copiado al portapapeles.', 'success');">
+            <i data-lucide="copy" class="icon-sm"></i> Copiar Enlace
+          </button>
+          <a href="${urlAsist}" target="_blank" class="btn btn-outline">
+            <i data-lucide="external-link" class="icon-sm"></i> Abrir Planilla
+          </a>
+        </div>
+      </div>
+      <div style="text-align:center; background:#ffffff; padding:12px; border-radius:12px; border:1px solid #cbd5e1; box-shadow:0 2px 8px rgba(0,0,0,0.05);">
+        <img src="${qrImg}" alt="QR Asistencia" style="width:155px; height:155px; display:block;" />
+        <div style="font-size:0.75rem; font-weight:700; color:#002060; margin-top:6px;">ESCANEAR PARA FICHAR</div>
+      </div>
+    </div>
+  `;
+  activarIconos();
+}
+
+// ============================================================================
+// ASISTENCIAS AGRUPADAS POR EXPEDIENTE (CARPETAS DESPLEGABLES)
+// ============================================================================
+function obtenerNombreEfectivo(reg) {
+  return reg["Apellido y Nombre"] || reg["Nombre y Apellido"] || reg["Nombre"] || reg["Efectivo"] || "-";
+}
+
+function renderizarCarpetasAsistencias() {
+  const cont = document.getElementById("lista-carpetas-asistencias");
+  if (!cont) return;
+
+  const filtro = (document.getElementById("filtro-carpeta-asistencia")?.value || "").toLowerCase();
+
+  // Agrupar registros de asistencia por ID Servicio
+  const grupos = {};
+  STATE.asistencia.forEach(reg => {
+    const id = String(reg["ID Servicio"] || "SIN-ID").trim();
+    if (!grupos[id]) grupos[id] = [];
+    grupos[id].push(reg);
+  });
+
+  // Ordenar expedientes (los más recientes primero según el orden en la planilla)
+  const listaIds = Object.keys(grupos).reverse().filter(id => {
+    const srv = STATE.servicios.find(s => String(s["ID Servicio"] || "").trim() === id) || {};
+    const nombresEfectivos = grupos[id].map(r => `${obtenerNombreEfectivo(r)} ${r["DNI"]}`).join(" ");
+    const blob = `${id} ${srv["Dependencia"] || ""} ${srv["Tipo de Evento"] || ""} ${srv["Ubicación Predio"] || ""} ${nombresEfectivos}`.toLowerCase();
+    return blob.includes(filtro);
+  });
+
+  if (listaIds.length === 0) {
+    cont.innerHTML = `<p style="color:#64748b; text-align:center; padding:16px;">No hay expedientes de asistencia que coincidan con la búsqueda.</p>`;
+    document.getElementById("paginacion-asistencias").innerHTML = "";
+    return;
+  }
+
+  const inicio = (paginaAsistencias - 1) * ITEMS_POR_PAGINA;
+  const paginaIds = listaIds.slice(inicio, inicio + ITEMS_POR_PAGINA);
+
+  cont.innerHTML = paginaIds.map(id => {
+    const registros = grupos[id];
+    const srv = STATE.servicios.find(s => String(s["ID Servicio"] || "").trim() === id) || {};
+    const dep = srv["Dependencia"] || "Dependencia no especificada";
+    const evento = srv["Tipo de Evento"] || "Servicio Adicional";
+    const fecha = formatearFechaArg(srv["Fecha Evento"] || registros[0]["Fecha Hora Fichaje"]?.split(" ")[0] || "-");
+
+    const filasTabla = registros.map((r, i) => `
+      <tr>
+        <td>${i + 1}</td>
+        <td><b>${r["Jerarquía"] || "-"}</b></td>
+        <td>${obtenerNombreEfectivo(r)}</td>
+        <td>${r["DNI"] || "-"}</td>
+        <td>${r["Puesto Asignado"] || "-"}</td>
+        <td>${r["Fecha Hora Fichaje"] || "-"}</td>
+        <td>${r["Firma_Base64"] ? `<img src="${r["Firma_Base64"]}" style="height:30px; border:1px solid #cbd5e1; border-radius:4px;" />` : "Digital"}</td>
+      </tr>
+    `).join("");
 
     return `
-      <div class="card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
-        <div style="flex:1; min-width:220px;">
-          <strong style="color:#002060;">${id} — ${s["Tipo de Evento"]}</strong>
-          <div style="font-size:0.82rem; color:#475569; margin:4px 0;">
-            📍 ${s["Ubicación Predio"]} · 📅 ${s["Fecha Evento"]} (${s["Horario"]})
+      <div class="accordion-item est-aprobado">
+        <div class="accordion-header" onclick="toggleAcordeon(this)">
+          <div class="accordion-main-info">
+            <div class="accordion-top-line">
+              <i data-lucide="folder-open" class="icon-sm" style="color:#002060;"></i>
+              <span class="accordion-id">${id}</span>
+              <span class="accordion-dep">${dep}</span>
+              <span style="font-weight:600; font-size:0.82rem;">${evento}</span>
+            </div>
+            <div class="accordion-sub-line">
+              📅 Fecha: ${fecha} · 📍 ${srv["Ubicación Predio"] || "-"}
+            </div>
           </div>
-          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
-            <a href="https://wa.me/?text=${msgWa}" target="_blank" class="btn btn-whatsapp" style="font-size:0.8rem; padding:7px 12px;">
-              📲 Enviar por WhatsApp
-            </a>
-            <button class="btn btn-outline" style="font-size:0.8rem; padding:7px 12px;" onclick="navigator.clipboard.writeText('${urlAsist}'); alert('Enlace copiado');">
-              📋 Copiar Enlace
-            </button>
+          <div class="accordion-right">
+            <span style="background:#dcfce7; color:#166534; font-weight:700; font-size:0.78rem; padding:4px 10px; border-radius:12px;">
+              👮‍♂️ ${registros.length} Fichados
+            </span>
+            <i data-lucide="chevron-down" class="icon-sm chevron-icon"></i>
           </div>
         </div>
-        <div style="text-align:center;">
-          <img src="${qrImg}" alt="QR Asistencia" style="width:110px; height:110px; border:1px solid #cbd5e1; border-radius:8px; padding:4px;" />
-          <div style="font-size:0.7rem; color:#64748b;">QR Fichaje</div>
+
+        <div class="accordion-body">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:8px;">
+            <span style="font-weight:700; color:#002060; font-size:0.85rem;">Planilla de Efectivos Registrados (${registros.length})</span>
+            <button class="btn btn-primary" style="padding:5px 12px; font-size:0.78rem;" onclick="descargarPdfAsistencia('${id}')">
+              <i data-lucide="download" class="icon-xs"></i> Descargar Planilla PDF
+            </button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Jerarquía</th>
+                  <th>Apellido y Nombre</th>
+                  <th>DNI</th>
+                  <th>Puesto / Turno</th>
+                  <th>Fecha / Hora Fichaje</th>
+                  <th>Firma</th>
+                </tr>
+              </thead>
+              <tbody>${filasTabla}</tbody>
+            </table>
+          </div>
         </div>
       </div>
     `;
   }).join("");
+
+  renderizarPaginacion("paginacion-asistencias", listaIds.length, paginaAsistencias, "cambiarPaginaAsistencias");
+  activarIconos();
 }
 
-function renderizarTablaAsistencias() {
-  const sel = document.getElementById("filtro-asistencia-servicio");
-  const tbody = document.getElementById("tbody-asistencias");
-  const valActual = sel.value || "TODOS";
+function descargarPdfAsistencia(idServicio) {
+  const registros = STATE.asistencia.filter(r => String(r["ID Servicio"] || "").trim() === idServicio);
+  if (registros.length === 0) return;
+  const srv = STATE.servicios.find(s => String(s["ID Servicio"] || "").trim() === idServicio) || {};
 
-  const ids = new Set(STATE.asistencia.map(a => a["ID Servicio"]).filter(Boolean));
-  sel.innerHTML = `<option value="TODOS">Todos los Servicios (${STATE.asistencia.length} registros)</option>` +
-    Array.from(ids).map(id => `<option value="${id}">${id}</option>`).join("");
-  sel.value = Array.from(ids).includes(valActual) ? valActual : "TODOS";
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF();
 
-  const filtrados = STATE.asistencia.filter(a => sel.value === "TODOS" || a["ID Servicio"] === sel.value).reverse();
+  doc.setFillColor(0, 32, 96);
+  doc.rect(0, 0, 210, 26, "F");
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(12);
+  doc.setFont("helvetica", "bold");
+  doc.text("POLICÍA DE LA PROVINCIA DE LA RIOJA - PLANILLA DE ASISTENCIA", 105, 11, { align: "center" });
+  doc.setFontSize(9);
+  doc.setFont("helvetica", "normal");
+  doc.text(`EXPEDIENTE: ${idServicio} | DEPENDENCIA: ${srv["Dependencia"] || "-"} | FECHA: ${formatearFechaArg(srv["Fecha Evento"] || "-")}`, 105, 19, { align: "center" });
 
-  tbody.innerHTML = filtrados.map(a => `
-    <tr>
-      <td><b>${a["ID Servicio"] || "-"}</b></td>
-      <td>${a["Jerarquía"] || "-"}</td>
-      <td>${a["Apellido y Nombre"] || "-"}</td>
-      <td>${a["DNI"] || "-"}</td>
-      <td>${a["Puesto Asignado"] || "-"}</td>
-      <td>${a["Fecha Hora Fichaje"] || "-"}</td>
-      <td>${a["Firma_Base64"] ? `<img src="${a["Firma_Base64"]}" style="height:34px; border:1px solid #e2e8f0; border-radius:4px;" />` : "-"}</td>
-    </tr>
-  `).join("");
+  doc.setTextColor(20, 20, 20);
+  doc.setFontSize(9);
+  let y = 36;
+  doc.setFont("helvetica", "bold");
+  doc.text("N°   JERARQUÍA               APELLIDO Y NOMBRE                 DNI            PUESTO / MODALIDAD", 14, y);
+  doc.line(14, y + 2, 196, y + 2);
+  y += 8;
+
+  doc.setFont("helvetica", "normal");
+  registros.forEach((r, idx) => {
+    if (y > 275) {
+      doc.addPage();
+      y = 20;
+    }
+    const linea = `${String(idx + 1).padEnd(4)} ${String(r["Jerarquía"] || "-").padEnd(22)} ${String(obtenerNombreEfectivo(r)).substring(0, 30).padEnd(32)} ${String(r["DNI"] || "-").padEnd(13)} ${String(r["Puesto Asignado"] || "-")}`;
+    doc.text(linea, 14, y);
+    y += 7;
+  });
+
+  doc.save(`Asistencia_${idServicio}.pdf`);
 }
 
 // ============================================================================
@@ -834,10 +1156,10 @@ function renderizarTablaAsistencias() {
 function renderizarConfiguracionYUsuarios() {
   const btnMant = document.getElementById("btn-toggle-mantenimiento");
   if (STATE.mantenimiento) {
-    btnMant.innerText = "🔴 DESACTIVAR MODO MANTENIMIENTO";
+    btnMant.innerText = "DESACTIVAR MODO MANTENIMIENTO";
     btnMant.className = "btn btn-danger btn-block";
   } else {
-    btnMant.innerText = "🟢 ACTIVAR MODO MANTENIMIENTO";
+    btnMant.innerText = "ACTIVAR MODO MANTENIMIENTO";
     btnMant.className = "btn btn-primary btn-block";
   }
 
@@ -857,7 +1179,7 @@ function renderizarConfiguracionYUsuarios() {
         <td>${u.rol || u.Rol || ""}</td>
         <td>
           <button class="btn btn-outline" style="padding:3px 7px; font-size:0.72rem;" onclick="resetearClaveUsr('${dni}')">
-            🔄 Reset 1234
+            Reset 1234
           </button>
         </td>
       </tr>
@@ -879,10 +1201,11 @@ async function alternarMantenimiento() {
   mostrarLoader("Actualizando modo mantenimiento...");
   const res = await apiPost({ action: "toggle_mantenimiento", estado: nuevoEstado });
   if (res.status === "success") {
+    notificar(`Modo mantenimiento: ${nuevoEstado}`, "info");
     await recargarTodo();
   } else {
     ocultarLoader();
-    alert("Error: " + res.message);
+    notificar("Error: " + res.message, "error");
   }
 }
 
@@ -898,11 +1221,11 @@ async function guardarTarifas(e) {
     precio_canon_recurso: parseFloat(document.getElementById("cfg-canon").value)
   });
   if (res.status === "success") {
-    alert("✅ Tarifas actualizadas.");
+    notificar("Tarifas actualizadas correctamente.", "success");
     await recargarTodo();
   } else {
     ocultarLoader();
-    alert("Error: " + res.message);
+    notificar("Error: " + res.message, "error");
   }
 }
 
@@ -918,13 +1241,13 @@ async function guardarUsuario(e) {
     rol: document.getElementById("usr-rol").value
   });
   if (res.status === "success") {
-    alert("✅ Usuario guardado correctamente.");
+    notificar("Usuario guardado correctamente.", "success");
     document.getElementById("usr-dni").value = "";
     document.getElementById("usr-nombre").value = "";
     await recargarTodo();
   } else {
     ocultarLoader();
-    alert("Error: " + res.message);
+    notificar("Error: " + res.message, "error");
   }
 }
 
@@ -933,11 +1256,11 @@ async function resetearClaveUsr(dni) {
   mostrarLoader("Blanqueando contraseña...");
   const res = await apiPost({ action: "resetear_password", dni: dni });
   if (res.status === "success") {
-    alert("✅ Contraseña restablecida a 1234.");
+    notificar("Contraseña restablecida a 1234.", "success");
     await recargarTodo();
   } else {
     ocultarLoader();
-    alert("Error: " + res.message);
+    notificar("Error: " + res.message, "error");
   }
 }
 
@@ -973,7 +1296,7 @@ function descargarPdfLiquidacion(idServicio) {
     `Dependencia: ${s["Dependencia"] || "-"}`,
     `Tipo de Evento: ${s["Tipo de Evento"] || "-"}`,
     `Predio / Ubicación: ${s["Ubicación Predio"] || "-"}`,
-    `Fecha y Horario: ${s["Fecha Evento"] || "-"} (${s["Horario"] || "-"})`,
+    `Fecha y Horario: ${formatearFechaArg(s["Fecha Evento"] || "-")} (${s["Horario"] || "-"})`,
     `Organizador: ${s["Organizador"] || "-"} (CUIL: ${s["CUIL Organizador"] || "-"})`,
     `Responsable de Pago: ${s["Pagador"] || "-"} (CUIL: ${s["CUIL Pagador"] || "-"})`,
     `Efectivos Asignados: ${s["Cant Jefes"] || 0} Jefes / ${s["Cant Subalternos"] || 0} Subalternos`,
