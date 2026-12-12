@@ -1,7 +1,7 @@
 // =========================================================================
 // CONFIGURACIÓN GENERAL - APP WEB SERVICIOS ADICIONALES
 // =========================================================================
-const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbyPbhLLzoJFUiRpZkgme3hm1PByBR96LjkUMW6hD2AaaT22QRz7Td7TE8tCRmA9d2degA/exec";
+const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbykVmZxLvTNxO1PYX_a1c5HLs4vCJKnlGKoxlLEsikiGvVPiehbAa7IbIb06MnkthYfCg/exec";
 const ITEMS_POR_PAGINA = 10;
 
 const REGIONALES_SISTEMA = [
