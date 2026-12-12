@@ -1112,39 +1112,137 @@ function renderizarCarpetasAsistencias() {
 
 function descargarPdfAsistencia(idServicio) {
   const registros = STATE.asistencia.filter(r => String(r["ID Servicio"] || "").trim() === idServicio);
-  if (registros.length === 0) return;
+  if (registros.length === 0) {
+    notificar("No hay registros de asistencia para este expediente.", "warn");
+    return;
+  }
   const srv = STATE.servicios.find(s => String(s["ID Servicio"] || "").trim() === idServicio) || {};
 
   const { jsPDF } = window.jspdf;
-  const doc = new jsPDF();
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
 
+  // Encabezado institucional
   doc.setFillColor(0, 32, 96);
-  doc.rect(0, 0, 210, 26, "F");
+  doc.rect(10, 10, 190, 22, "F");
+  doc.setDrawColor(212, 175, 55);
+  doc.setLineWidth(0.8);
+  doc.line(10, 32, 200, 32);
+
   doc.setTextColor(255, 255, 255);
+  doc.setFont("helvetica", "bold");
   doc.setFontSize(12);
-  doc.setFont("helvetica", "bold");
-  doc.text("POLICÍA DE LA PROVINCIA DE LA RIOJA - PLANILLA DE ASISTENCIA", 105, 11, { align: "center" });
-  doc.setFontSize(9);
-  doc.setFont("helvetica", "normal");
-  doc.text(`EXPEDIENTE: ${idServicio} | DEPENDENCIA: ${srv["Dependencia"] || "-"} | FECHA: ${formatearFechaArg(srv["Fecha Evento"] || "-")}`, 105, 19, { align: "center" });
-
-  doc.setTextColor(20, 20, 20);
-  doc.setFontSize(9);
-  let y = 36;
-  doc.setFont("helvetica", "bold");
-  doc.text("N°   JERARQUÍA               APELLIDO Y NOMBRE                 DNI            PUESTO / MODALIDAD", 14, y);
-  doc.line(14, y + 2, 196, y + 2);
-  y += 8;
+  doc.text("POLICÍA DE LA PROVINCIA DE LA RIOJA", 105, 18, { align: "center" });
 
   doc.setFont("helvetica", "normal");
+  doc.setFontSize(8.5);
+  doc.text("UNIDAD REGIONAL QUINTA — PLANILLA DE ASISTENCIA DIGITAL DE SERVICIO ADICIONAL", 105, 25, { align: "center" });
+
+  // Datos del expediente
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(203, 213, 225);
+  doc.setLineWidth(0.3);
+  doc.rect(10, 35, 190, 18, "FD");
+
+  doc.setTextColor(30, 41, 59);
+  doc.setFontSize(8.5);
+  doc.setFont("helvetica", "bold");
+  doc.text(`Expediente: ${idServicio}`, 14, 41);
+  doc.text(`Dependencia: ${srv["Dependencia"] || "-"}`, 105, 41);
+  doc.setFont("helvetica", "normal");
+  doc.text(`Evento: ${srv["Tipo de Evento"] || "-"}`, 14, 48);
+  doc.text(`Fecha: ${formatearFechaArg(srv["Fecha Evento"] || "-")} | Horario: ${srv["Horario"] || "-"}`, 105, 48);
+
+  // Definición de columnas alineadas (ancho total = 190 mm, de x=10 a x=200)
+  const cols = [
+    { titulo: "N°",        x: 10,  w: 8,  align: "center" },
+    { titulo: "JERARQUÍA", x: 18,  w: 30, align: "left"   },
+    { titulo: "APELLIDO Y NOMBRE", x: 48, w: 46, align: "left" },
+    { titulo: "DNI",       x: 94,  w: 22, align: "center" },
+    { titulo: "PUESTO / TURNO", x: 116, w: 38, align: "left" },
+    { titulo: "FICHAJE",   x: 154, w: 24, align: "center" },
+    { titulo: "FIRMA",     x: 178, w: 22, align: "center" }
+  ];
+
+  const altoHeader = 8;
+  const altoFila = 13;
+  let y = 58;
+
+  function dibujarCabeceraTabla() {
+    doc.setFillColor(0, 32, 96);
+    doc.setDrawColor(100, 116, 139);
+    doc.setLineWidth(0.3);
+    cols.forEach(c => {
+      doc.rect(c.x, y, c.w, altoHeader, "FD");
+      doc.setTextColor(255, 255, 255);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7.5);
+      const tx = c.align === "center" ? c.x + c.w / 2 : c.x + 2;
+      doc.text(c.titulo, tx, y + 5.2, { align: c.align });
+    });
+    y += altoHeader;
+  }
+
+  dibujarCabeceraTabla();
+
   registros.forEach((r, idx) => {
-    if (y > 275) {
+    if (y + altoFila > 282) {
       doc.addPage();
-      y = 20;
+      y = 14;
+      dibujarCabeceraTabla();
     }
-    const linea = `${String(idx + 1).padEnd(4)} ${String(r["Jerarquía"] || "-").padEnd(22)} ${String(obtenerNombreEfectivo(r)).substring(0, 30).padEnd(32)} ${String(r["DNI"] || "-").padEnd(13)} ${String(r["Puesto Asignado"] || "-")}`;
-    doc.text(linea, 14, y);
-    y += 7;
+
+    const fondoFila = idx % 2 === 0 ? [255, 255, 255] : [248, 250, 252];
+    doc.setFillColor(fondoFila[0], fondoFila[1], fondoFila[2]);
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.25);
+
+    cols.forEach(c => {
+      doc.rect(c.x, y, c.w, altoFila, "FD");
+    });
+
+    const nombre = String(obtenerNombreEfectivo(r) || "-");
+    const jerarquia = String(r["Jerarquía"] || "-");
+    const dni = String(r["DNI"] || "-");
+    const puesto = String(r["Puesto Asignado"] || "-");
+    const fichaje = String(r["Fecha Hora Fichaje"] || "-");
+
+    doc.setTextColor(30, 41, 59);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7.5);
+
+    doc.text(String(idx + 1), 10 + 4, y + 8, { align: "center" });
+    doc.text(doc.splitTextToSize(jerarquia, 27)[0] || "-", 20, y + 8);
+    doc.text(doc.splitTextToSize(nombre, 43)[0] || "-", 50, y + 8);
+    doc.text(dni, 94 + 11, y + 8, { align: "center" });
+    doc.text(doc.splitTextToSize(puesto, 35)[0] || "-", 118, y + 8);
+
+    const partesHora = fichaje.split(" ");
+    if (partesHora.length >= 2) {
+      doc.setFontSize(6.8);
+      doc.text(partesHora[0], 154 + 12, y + 5.5, { align: "center" });
+      doc.text(partesHora.slice(1).join(" "), 154 + 12, y + 10, { align: "center" });
+    } else {
+      doc.setFontSize(7);
+      doc.text(fichaje, 154 + 12, y + 8, { align: "center" });
+    }
+
+    // Insertar firma si existe en Base64
+    const firmaRaw = String(r["Firma_Base64"] || "").trim();
+    if (firmaRaw.startsWith("data:image")) {
+      try {
+        const formatoImg = firmaRaw.includes("image/jpeg") ? "JPEG" : "PNG";
+        doc.addImage(firmaRaw, formatoImg, 179.5, y + 1.5, 19, altoFila - 3);
+      } catch (e) {
+        doc.setFontSize(6.5);
+        doc.text("Firmado", 178 + 11, y + 8, { align: "center" });
+      }
+    } else {
+      doc.setFontSize(6.5);
+      doc.setTextColor(100, 116, 139);
+      doc.text("Sin firma digital", 178 + 11, y + 8, { align: "center" });
+    }
+
+    y += altoFila;
   });
 
   doc.save(`Asistencia_${idServicio}.pdf`);
