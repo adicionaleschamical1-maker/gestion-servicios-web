@@ -248,24 +248,52 @@ function esAdminOSuperAdmin(rol) {
 // =========================================================================
 // HELPERS DE FIRMAS DIGITALES (COLUMNA K: Enlace Firma / COLUMNA N: Firma Responsable)
 // =========================================================================
-function obtenerValorFirmaEfectivo(reg) {
+function normalizarClaveEncabezado(clave) {
+  return String(clave || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+}
+
+function buscarCampoPorClavesNormalizadas(reg, clavesCandidatas) {
   if (!reg || typeof reg !== "object") return "";
-  return String(
-    reg["Enlace Firma"] ||
-    reg["Firma_Base64"] ||
-    reg["Firma Digital"] ||
-    reg["Firma"] ||
-    ""
-  ).trim();
+  for (let i = 0; i < clavesCandidatas.length; i++) {
+    const k = clavesCandidatas[i];
+    if (reg[k] !== undefined && reg[k] !== null && String(reg[k]).trim() !== "") {
+      return String(reg[k]).trim();
+    }
+  }
+  const objetivos = new Set(clavesCandidatas.map(normalizarClaveEncabezado));
+  const keys = Object.keys(reg);
+  for (let i = 0; i < keys.length; i++) {
+    const keyNorm = normalizarClaveEncabezado(keys[i]);
+    if (objetivos.has(keyNorm) && reg[keys[i]] !== undefined && reg[keys[i]] !== null) {
+      const val = String(reg[keys[i]]).trim();
+      if (val) return val;
+    }
+  }
+  return "";
+}
+
+function obtenerValorFirmaEfectivo(reg) {
+  return buscarCampoPorClavesNormalizadas(reg, [
+    "Enlace Firma",
+    "Enlace_Firma",
+    "Firma_Base64",
+    "Firma Digital",
+    "Firma",
+    "URL Firma"
+  ]);
 }
 
 function obtenerValorFirmaResponsable(reg) {
-  if (!reg || typeof reg !== "object") return "";
-  return String(
-    reg["Firma Responsable"] ||
-    reg["Firma_Responsable"] ||
-    ""
-  ).trim();
+  return buscarCampoPorClavesNormalizadas(reg, [
+    "Firma Responsable",
+    "Firma_Responsable",
+    "Firma Encargado",
+    "Firma_Encargado"
+  ]);
 }
 
 function extraerIdDrive(url) {
@@ -283,31 +311,70 @@ function normalizarSrcFirma(rawVal) {
   if (s.startsWith("data:image")) return s;
   if (s.startsWith("iVBORw0KG")) return `data:image/png;base64,${s}`;
   if (s.startsWith("/9j/")) return `data:image/jpeg;base64,${s}`;
+  if (s.startsWith("R0lGOD")) return `data:image/gif;base64,${s}`;
+  if (s.startsWith("UklGR")) return `data:image/webp;base64,${s}`;
+
   const driveId = extraerIdDrive(s);
   if (driveId) {
-    return `https://lh3.googleusercontent.com/d/${driveId}`;
+    return `https://drive.google.com/thumbnail?id=${driveId}&sz=w400`;
   }
   return s;
 }
 
+function cargarImagenEnCanvasDataUrl(url) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || img.width || 160;
+        const h = img.naturalHeight || img.height || 60;
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL("image/png"));
+      } catch (e) {
+        resolve("");
+      }
+    };
+    img.onerror = () => resolve("");
+    img.src = url;
+  });
+}
+
 async function resolverFirmaDataUrl(rawVal) {
-  const src = normalizarSrcFirma(rawVal);
-  if (!src) return "";
+  const s = String(rawVal || "").trim();
+  if (!s) return "";
+
+  const src = normalizarSrcFirma(s);
   if (src.startsWith("data:image")) return src;
 
   try {
     const resp = await fetch(src);
-    if (!resp.ok) return "";
-    const blob = await resp.blob();
-    return await new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onloadend = () => resolve(typeof reader.result === "string" ? reader.result : "");
-      reader.onerror = () => resolve("");
-      reader.readAsDataURL(blob);
-    });
-  } catch (e) {
-    return "";
+    if (resp.ok) {
+      const blob = await resp.blob();
+      if (blob && blob.type && blob.type.startsWith("image/")) {
+        const dataUrl = await new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onloadend = () => resolve(typeof reader.result === "string" ? reader.result : "");
+          reader.onerror = () => resolve("");
+          reader.readAsDataURL(blob);
+        });
+        if (dataUrl) return dataUrl;
+      }
+    }
+  } catch (e) {}
+
+  const driveId = extraerIdDrive(s);
+  if (driveId) {
+    const altUrl = `https://lh3.googleusercontent.com/d/${driveId}`;
+    const canvasData = await cargarImagenEnCanvasDataUrl(altUrl);
+    if (canvasData) return canvasData;
   }
+
+  return await cargarImagenEnCanvasDataUrl(src);
 }
 
 // =========================================================================
@@ -532,6 +599,12 @@ function volverARegionales() {
 
 function abrirCarpetaRegional(carpeta) {
   STATE.carpetaActiva = carpeta;
+
+  if (carpeta === "servicios") {
+    STATE.expedientesAbiertos = true;
+  } else {
+    STATE.expedientesAbiertos = false;
+  }
 
   document.querySelectorAll(".carpetas-grid .carpeta-btn").forEach(btn => {
     btn.classList.toggle("active", btn.dataset.carpeta === carpeta);
@@ -926,7 +999,7 @@ function renderizarMisServicios() {
 }
 
 // =========================================================================
-// CARPETA 1: SERVICIOS (CONTENIDO PLEGADO HASTA ABRIR LA CARPETA)
+// CARPETA 1: SERVICIOS (SE MUESTRA AL PRESIONAR LA CARPETA "SERVICIOS")
 // =========================================================================
 function poblarFiltroDependenciasRegional() {
   const sel = document.getElementById("admin-filtro-dep");
@@ -983,17 +1056,7 @@ function renderizarPanelAdmin() {
   const pag = document.getElementById("paginacion-admin");
 
   if (!STATE.expedientesAbiertos) {
-    if (cont) {
-      cont.innerHTML = `
-        <div class="expediente-card" style="cursor:pointer; display:flex; justify-content:space-between; align-items:center;" onclick="alternarContenidoCarpetaServicios()">
-          <div>
-            <div class="expediente-id">Carpeta de Expedientes de Servicios (${filtrados.length})</div>
-            <div class="expediente-meta">El contenido está guardado dentro de la carpeta. Tocá aquí o en "Abrir Expedientes" para desplegarlo.</div>
-          </div>
-          <button type="button" class="btn btn-primary btn-sm">Abrir Expedientes</button>
-        </div>
-      `;
-    }
+    if (cont) cont.innerHTML = "";
     if (pag) pag.innerHTML = "";
     return;
   }
@@ -1002,16 +1065,6 @@ function renderizarPanelAdmin() {
     paginaAdmin = p;
     renderizarPanelAdmin();
   }, true);
-
-  if (cont) {
-    cont.insertAdjacentHTML(
-      "afterbegin",
-      `<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-        <span style="font-size:0.85rem; color:#475569;">Mostrando expedientes de la carpeta</span>
-        <button type="button" class="btn btn-secondary btn-sm" onclick="alternarContenidoCarpetaServicios()">Ocultar en Carpeta</button>
-      </div>`
-    );
-  }
 }
 
 function renderizarListaExpedientes(lista, contId, pagId, paginaActual, onPageChange, mostrarAccionesAdmin) {
@@ -1173,9 +1226,11 @@ function renderizarCarpetasAsistencias() {
   cont.innerHTML = slice.map((g, idx) => {
     const bodyId = `acord-asist-${pagSegura}-${idx}`;
     const filasHtml = g.registros.map((r, i) => {
-      const srcFirma = normalizarSrcFirma(obtenerValorFirmaEfectivo(r));
+      const rawFirma = obtenerValorFirmaEfectivo(r);
+      const srcFirma = normalizarSrcFirma(rawFirma);
+      const esEnlaceExterno = srcFirma.startsWith("http");
       const firmaCelda = srcFirma
-        ? `<img src="${escapeHtml(srcFirma)}" alt="Firma" style="height:30px; max-width:96px; object-fit:contain; border:1px solid #e2e8f0; background:#fff; padding:2px;" />`
+        ? `<img src="${escapeHtml(srcFirma)}" alt="Firma" style="height:30px; max-width:96px; object-fit:contain; border:1px solid #e2e8f0; background:#fff; padding:2px;" />${esEnlaceExterno ? `<div style="margin-top:2px;"><a href="${escapeHtml(rawFirma)}" target="_blank" style="font-size:0.7rem;">Ver firma</a></div>` : ""}`
         : `<span style="color:#64748b; font-size:0.75rem;">Sin firma digital</span>`;
 
       return `
@@ -1198,7 +1253,7 @@ function renderizarCarpetasAsistencias() {
           <b>Encargado / Responsable:</b> ${escapeHtml(g.responsable || "-")} | <b>DNI:</b> ${escapeHtml(g.dniResponsable || "-")}
         </div>
         <div>
-          ${srcResp ? `<img src="${escapeHtml(srcResp)}" alt="Firma Responsable" style="height:34px; max-width:120px; object-fit:contain; border:1px solid #cbd5e1; background:#fff; padding:2px;" />` : ""}
+          ${srcResp ? `<img src="${escapeHtml(srcResp)}" alt="Firma Responsable" style="height:34px; max-width:120px; object-fit:contain; border:1px solid #cbd5e1; background:#fff; padding:2px;" />` : `<span style="color:#64748b; font-size:0.75rem;">Sin firma del encargado</span>`}
         </div>
       </div>
     ` : "";
