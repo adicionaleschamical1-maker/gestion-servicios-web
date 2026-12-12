@@ -145,6 +145,44 @@ function formatearFechaArg(fechaVal) {
   return s;
 }
 
+function parsearFechaArgATimestamp(valorFecha) {
+  const s = String(valorFecha || "").trim();
+  const mArg = s.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (mArg) {
+    return new Date(Number(mArg[3]), Number(mArg[2]) - 1, Number(mArg[1])).getTime();
+  }
+  const mIso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (mIso) {
+    return new Date(Number(mIso[1]), Number(mIso[2]) - 1, Number(mIso[3])).getTime();
+  }
+  return 0;
+}
+
+function normalizarEstadoCentral(valorEstado) {
+  const limpio = String(valorEstado || "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (limpio.includes("aprobad")) return "aprobado";
+  if (limpio.includes("rechazad")) return "rechazado";
+  if (limpio.includes("pendient") || limpio.includes("enviado a central")) return "pendiente";
+  return limpio;
+}
+
+function coincideFiltroEstado(estadoFila, filtroSeleccionado) {
+  const sel = String(filtroSeleccionado || "TODOS").trim().toLowerCase();
+  if (!sel || sel === "todos" || sel.includes("todos los estados")) return true;
+
+  const estCanonico = normalizarEstadoCentral(estadoFila);
+  if (sel.startsWith("pendient")) return estCanonico === "pendiente";
+  if (sel.startsWith("aprobad")) return estCanonico === "aprobado";
+  if (sel.startsWith("rechazad")) return estCanonico === "rechazado";
+
+  return estCanonico.includes(normalizarEstadoCentral(sel));
+}
+
 function calcularHorasTurno(inicio, fin) {
   if (!inicio || !fin) return 4;
   const [h1, m1] = inicio.split(":").map(Number);
@@ -433,6 +471,7 @@ async function ingresarAppPrincipal() {
 
   if (esAdmin) {
     STATE.regionalSeleccionada = "";
+    STATE.expedientesAbiertos = false;
     const selReg = document.getElementById("select-regional-filtro");
     if (selReg) selReg.value = "";
     document.getElementById("nivel-regionales").classList.remove("hidden");
@@ -867,12 +906,18 @@ function renderizarMisServicios() {
   const dep = String(STATE.usuario?.dependencia || "").trim().toLowerCase();
   const q = String(document.getElementById("filtro-mis-servicios")?.value || "").trim().toLowerCase();
 
-  const filtrados = STATE.servicios.filter(s => {
-    const dFila = String(s["Dependencia"] || "").trim().toLowerCase();
-    if (dFila !== dep) return false;
-    if (!q) return true;
-    return JSON.stringify(s).toLowerCase().includes(q);
-  });
+  const filtrados = STATE.servicios
+    .filter(s => {
+      const dFila = String(s["Dependencia"] || "").trim().toLowerCase();
+      if (dFila !== dep) return false;
+      if (!q) return true;
+      return JSON.stringify(s).toLowerCase().includes(q);
+    })
+    .sort((a, b) => {
+      const diff = parsearFechaArgATimestamp(b["Fecha Evento"]) - parsearFechaArgATimestamp(a["Fecha Evento"]);
+      if (diff !== 0) return diff;
+      return String(a["ID Servicio"] || "").localeCompare(String(b["ID Servicio"] || ""), "es-AR");
+    });
 
   renderizarListaExpedientes(filtrados, "lista-mis-servicios", "paginacion-mis-servicios", paginaMisServicios, (p) => {
     paginaMisServicios = p;
@@ -910,8 +955,8 @@ function renderizarPanelAdmin() {
   const baseRegional = STATE.servicios.filter(s => perteneceARegional(s["Regional"], s["Dependencia"]));
 
   const total = baseRegional.length;
-  const pendientes = baseRegional.filter(s => String(s["Estado Central"] || "").toLowerCase().includes("pendiente")).length;
-  const aprobados = baseRegional.filter(s => String(s["Estado Central"] || "").toLowerCase().includes("aprobado")).length;
+  const pendientes = baseRegional.filter(s => normalizarEstadoCentral(s["Estado Central"]) === "pendiente").length;
+  const aprobados = baseRegional.filter(s => normalizarEstadoCentral(s["Estado Central"]) === "aprobado").length;
   const recaudacion = baseRegional.reduce((acc, s) => acc + (Number(s["Monto Total"]) || 0), 0);
 
   document.getElementById("kpi-total").textContent = total;
@@ -919,15 +964,18 @@ function renderizarPanelAdmin() {
   document.getElementById("kpi-aprobados").textContent = aprobados;
   document.getElementById("kpi-recaudacion").textContent = formatearMoneda(recaudacion);
 
-  const filtrados = baseRegional.filter(s => {
-    if (depFiltro !== "TODAS" && String(s["Dependencia"] || "").trim() !== depFiltro) return false;
-    const est = String(s["Estado Central"] || "").toLowerCase();
-    if (estFiltro === "Pendiente" && !est.includes("pendiente")) return false;
-    if (estFiltro === "Aprobado" && !est.includes("aprobado")) return false;
-    if (estFiltro === "Rechazado" && !est.includes("rechazado")) return false;
-    if (q && !JSON.stringify(s).toLowerCase().includes(q)) return false;
-    return true;
-  });
+  const filtrados = baseRegional
+    .filter(s => {
+      if (depFiltro !== "TODAS" && String(s["Dependencia"] || "").trim() !== depFiltro) return false;
+      if (!coincideFiltroEstado(s["Estado Central"], estFiltro)) return false;
+      if (q && !JSON.stringify(s).toLowerCase().includes(q)) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      const diff = parsearFechaArgATimestamp(b["Fecha Evento"]) - parsearFechaArgATimestamp(a["Fecha Evento"]);
+      if (diff !== 0) return diff;
+      return String(a["ID Servicio"] || "").localeCompare(String(b["ID Servicio"] || ""), "es-AR");
+    });
 
   document.getElementById("contador-resultados-admin").textContent = `${filtrados.length} expediente(s)`;
 
@@ -948,10 +996,6 @@ function renderizarPanelAdmin() {
     }
     if (pag) pag.innerHTML = "";
     return;
-  }
-
-  if (cont) {
-    cont.insertAdjacentHTML("beforebegin", "");
   }
 
   renderizarListaExpedientes(filtrados, "admin-lista-servicios", "paginacion-admin", paginaAdmin, (p) => {
@@ -988,10 +1032,10 @@ function renderizarListaExpedientes(lista, contId, pagId, paginaActual, onPageCh
   cont.innerHTML = slice.map(s => {
     const id = String(s["ID Servicio"] || "").trim();
     const estRaw = String(s["Estado Central"] || "Pendiente");
-    const estLower = estRaw.toLowerCase();
-    const badgeClass = estLower.includes("aprobado")
+    const estCanon = normalizarEstadoCentral(estRaw);
+    const badgeClass = estCanon === "aprobado"
       ? "badge-aprobado"
-      : (estLower.includes("rechazado") ? "badge-rechazado" : "badge-pendiente");
+      : (estCanon === "rechazado" ? "badge-rechazado" : "badge-pendiente");
 
     const enlacesDocs = [
       s["Enlace Habilitación"] ? `<a class="btn btn-secondary btn-sm" href="${escapeHtml(s["Enlace Habilitación"])}" target="_blank">Habilitación</a>` : "",
@@ -1041,7 +1085,7 @@ function renderizarListaExpedientes(lista, contId, pagId, paginaActual, onPageCh
 async function cambiarEstadoServicio(idServicio, nuevoEstado) {
   mostrarLoader("Actualizando estado del expediente...");
   const res = await llamarGasPost({
-    action: nuevoEstado.includes("Aprobado") ? "aprobar_servicio" : "rechazar_servicio",
+    action: nuevoEstado.toLowerCase().includes("aprobado") ? "aprobar_servicio" : "rechazar_servicio",
     id_servicio: idServicio
   });
   if (res && res.status === "success") {
@@ -1266,7 +1310,6 @@ async function descargarPdfAsistenciaPWA(idServicio) {
   const urlLiquidacion = obtenerUrlLiquidacionQr(idServicio);
   const qrDataUrl = await generarQrDataUrl(urlLiquidacion);
 
-  // Resolver todas las firmas de efectivos y del responsable antes de armar el PDF
   const firmasResueltas = await Promise.all(
     registros.map(r => resolverFirmaDataUrl(obtenerValorFirmaEfectivo(r)))
   );
@@ -1541,8 +1584,7 @@ function poblarSelectorEnlaces() {
 
   const aprobados = STATE.servicios.filter(s => {
     if (!perteneceARegional(s["Regional"], s["Dependencia"])) return false;
-    const est = String(s["Estado Central"] || "").toLowerCase();
-    if (!est.includes("aprobado")) return false;
+    if (normalizarEstadoCentral(s["Estado Central"]) !== "aprobado") return false;
     if (!q) return true;
     return JSON.stringify(s).toLowerCase().includes(q);
   });
@@ -1580,8 +1622,7 @@ function poblarSelectorEnlacesColab() {
 
   const aprobados = STATE.servicios.filter(s => {
     if (String(s["Dependencia"] || "").trim().toLowerCase() !== dep) return false;
-    const est = String(s["Estado Central"] || "").toLowerCase();
-    if (!est.includes("aprobado")) return false;
+    if (normalizarEstadoCentral(s["Estado Central"]) !== "aprobado") return false;
     if (!q) return true;
     return JSON.stringify(s).toLowerCase().includes(q);
   });
