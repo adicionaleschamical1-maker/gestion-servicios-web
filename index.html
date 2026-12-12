@@ -7,10 +7,15 @@
   <title>Servicios Adicionales - Policía de La Rioja</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="stylesheet" href="styles.css" />
+  <!-- Librería de Íconos Vectoriales Modernos (Lucide) -->
+  <script src="https://unpkg.com/lucide@latest"></script>
   <!-- Librería para generar PDFs en el navegador -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 </head>
 <body>
+
+  <!-- CONTENEDOR DE NOTIFICACIONES FLOTANTES (TOASTS) -->
+  <div id="toast-container" class="toast-container"></div>
 
   <!-- LOADER GLOBAL -->
   <div id="global-loader" class="loader-overlay hidden">
@@ -18,17 +23,24 @@
     <div id="loader-text">Sincronizando con servidor...</div>
   </div>
 
-  <!-- CABECERA INSTITUCIONAL -->
+  <!-- CABECERA INSTITUCIONAL CENTRADA -->
   <header class="app-header">
     <div class="header-inner">
       <div class="header-brand">
-        <div class="header-inst">POLICÍA DE LA PROVINCIA DE LA RIOJA</div>
+        <div class="header-title-row">
+          <i data-lucide="shield-check" class="icon-shield-anim"></i>
+          <span class="header-inst">POLICÍA DE LA PROVINCIA DE LA RIOJA</span>
+        </div>
         <div class="header-sub">Unidad Regional Quinta - Región Llanos Norte</div>
-        <div class="badge-inst">SISTEMA PROVINCIAL DE SERVICIOS ADICIONALES (CLON WEB)</div>
+        <div class="badge-inst">SISTEMA PROVINCIAL DE SERVICIOS ADICIONALES</div>
       </div>
       <div id="header-actions" class="header-actions hidden">
-        <button class="btn btn-light" onclick="recargarTodo()" title="Actualizar datos">🔄 Actualizar</button>
-        <button class="btn btn-light" onclick="cerrarSesion()" title="Cerrar sesión">🚪 Salir</button>
+        <button class="btn btn-light" onclick="recargarTodo()" title="Actualizar datos">
+          <i data-lucide="refresh-cw" class="icon-sm icon-spin-hover"></i> Actualizar
+        </button>
+        <button class="btn btn-light" onclick="cerrarSesion()" title="Cerrar sesión">
+          <i data-lucide="log-out" class="icon-sm"></i> Salir
+        </button>
       </div>
     </div>
   </header>
@@ -36,10 +48,12 @@
   <main class="main-container">
 
     <!-- ==================== VISTA 1: LOGIN ==================== -->
-    <section id="view-login" class="card" style="max-width: 460px; margin: 28px auto;">
-      <div class="card-title">🔐 Acceso al Sistema</div>
+    <section id="view-login" class="card anim-fade-in" style="max-width: 450px; margin: 32px auto;">
+      <div class="card-title" style="justify-content: center;">
+        <i data-lucide="lock" class="icon-md"></i> Acceso al Sistema
+      </div>
       <div id="alert-mantenimiento-login" class="info-banner hidden" style="background:#fef3c7; border-left-color:#d97706; color:#92400e;">
-        ⚠️ <b>MODO MANTENIMIENTO ACTIVO:</b> Solo el Administrador puede ingresar en este momento.
+        <i data-lucide="alert-triangle" class="icon-sm"></i> <b>MODO MANTENIMIENTO ACTIVO:</b> Solo el Administrador puede ingresar en este momento.
       </div>
       <form id="form-login" onsubmit="procesarLogin(event)">
         <div class="form-group">
@@ -50,14 +64,18 @@
           <label>Contraseña</label>
           <input type="password" id="login-pass" placeholder="Ingrese su clave" required />
         </div>
-        <button type="submit" class="btn btn-primary btn-block">Ingresar al Sistema</button>
+        <button type="submit" class="btn btn-primary btn-block" style="padding: 12px;">
+          <i data-lucide="log-in" class="icon-sm"></i> Ingresar al Sistema
+        </button>
       </form>
       <p id="login-error" style="color:#dc2626; font-weight:600; font-size:0.84rem; margin-top:10px; text-align:center;"></p>
     </section>
 
     <!-- ==================== VISTA 2: CAMBIO DE CLAVE OBLIGATORIO ==================== -->
-    <section id="view-cambiar-clave" class="card hidden" style="max-width: 460px; margin: 28px auto;">
-      <div class="card-title">🔑 Actualización Obligatoria de Contraseña</div>
+    <section id="view-cambiar-clave" class="card hidden anim-fade-in" style="max-width: 450px; margin: 32px auto;">
+      <div class="card-title">
+        <i data-lucide="key-round" class="icon-md"></i> Actualización Obligatoria de Contraseña
+      </div>
       <p style="font-size:0.85rem; color:#475569; margin-bottom:12px;">
         Por seguridad, como ingresaste con tu clave provisoria, debés definir una contraseña personal antes de continuar.
       </p>
@@ -70,22 +88,29 @@
           <label>Confirmar Nueva Contraseña</label>
           <input type="password" id="new-pass-2" minlength="4" required />
         </div>
-        <button type="submit" class="btn btn-success btn-block">Guardar Contraseña y Entrar</button>
+        <button type="submit" class="btn btn-success btn-block">
+          <i data-lucide="check-circle" class="icon-sm"></i> Guardar Contraseña y Entrar
+        </button>
       </form>
     </section>
 
     <!-- ==================== CONTENEDOR PRINCIPAL LOGUEADO ==================== -->
-    <section id="view-app" class="hidden">
+    <section id="view-app" class="hidden anim-fade-in">
 
       <!-- BARRA DE USUARIO Y ESTADO -->
       <div class="user-bar">
-        <div>
-          <span id="user-info-text" style="font-weight:700; color:#002060;"></span>
-          <span id="user-dep-text" style="font-size:0.82rem; color:#64748b; display:block;"></span>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <div class="user-avatar-badge">
+            <i data-lucide="badge-check" class="icon-md"></i>
+          </div>
+          <div>
+            <span id="user-info-text" style="font-weight:700; color:#002060; font-size:0.95rem;"></span>
+            <span id="user-dep-text" style="font-size:0.8rem; color:#64748b; display:block;"></span>
+          </div>
         </div>
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-          <span id="badge-mantenimiento" class="hidden" style="background:#fef3c7; color:#92400e; border:1px solid #f59e0b; padding:3px 8px; border-radius:6px; font-size:0.75rem; font-weight:700;">
-            🛠️ MANTENIMIENTO ACTIVO
+          <span id="badge-mantenimiento" class="hidden badge-pulse-warn">
+            <i data-lucide="wrench" class="icon-xs"></i> MANTENIMIENTO ACTIVO
           </span>
         </div>
       </div>
@@ -94,9 +119,11 @@
       <nav id="nav-tabs" class="nav-tabs"></nav>
 
       <!-- ==================== TAB: NUEVO SERVICIO (COLABORADOR) ==================== -->
-      <div id="tab-cargar" class="tab-panel hidden">
+      <div id="tab-cargar" class="tab-panel hidden anim-fade-in">
         <div class="card">
-          <div class="card-title">📝 Solicitud de Servicio Adicional</div>
+          <div class="card-title">
+            <span><i data-lucide="file-plus-2" class="icon-md"></i> Solicitud de Servicio Adicional</span>
+          </div>
 
           <div class="grid-3">
             <div class="form-group">
@@ -129,13 +156,13 @@
           <!-- FECHAS Y HORARIOS POR DÍA -->
           <div id="contenedor-dias-horario" style="margin-bottom: 12px;"></div>
 
-          <div id="resumen-horas-banner" class="info-banner">
-            ⏱️ Seleccioná fecha y horario para calcular las horas y modalidad del servicio.
-          </div>
+          <div id="resumen-horas-banner" class="info-banner"></div>
 
           <!-- ORGANIZADOR Y PAGADOR -->
           <div class="card" style="background:#f8fafc; padding:12px;">
-            <div style="font-weight:700; color:#002060; margin-bottom:8px;">👤 Datos del Organizador y Responsable de Pago</div>
+            <div style="font-weight:700; color:#002060; margin-bottom:8px; display:flex; align-items:center; gap:6px;">
+              <i data-lucide="user-check" class="icon-sm"></i> Datos del Organizador y Responsable de Pago
+            </div>
             <div class="grid-3">
               <div class="form-group">
                 <label>DNI Organizador (Autocompleta)</label>
@@ -173,12 +200,14 @@
           </div>
 
           <!-- DISTRIBUCIÓN DE EFECTIVOS POR MODALIDAD (TRIPLE / DOBLE / SIMPLE) -->
-          <div style="font-weight:700; color:#002060; margin: 12px 0 8px;">👮‍♂️ Distribución de Efectivos por Turno</div>
+          <div style="font-weight:700; color:#002060; margin: 12px 0 8px; display:flex; align-items:center; gap:6px;">
+            <i data-lucide="users" class="icon-sm"></i> Distribución de Efectivos por Turno
+          </div>
 
           <!-- TARJETA TRIPLE -->
           <div id="card-turno-triple" class="turno-card triple hidden">
             <div class="turno-header">
-              <span>🔴 SERVICIO TRIPLE (12 HORAS / 3 MÓDULOS)</span>
+              <span>SERVICIO TRIPLE (12 HORAS / 3 MÓDULOS)</span>
               <span>Jornada Completa</span>
             </div>
             <div class="turno-body">
@@ -207,7 +236,7 @@
           <!-- TARJETA DOBLE -->
           <div id="card-turno-doble" class="turno-card doble hidden">
             <div class="turno-header">
-              <span>🔵 SERVICIO DOBLE (8 HORAS / 2 MÓDULOS)</span>
+              <span>SERVICIO DOBLE (8 HORAS / 2 MÓDULOS)</span>
               <span>Turno Extendido</span>
             </div>
             <div class="turno-body">
@@ -236,7 +265,7 @@
           <!-- TARJETA SIMPLE -->
           <div id="card-turno-simple" class="turno-card simple">
             <div class="turno-header">
-              <span>🟢 SERVICIO SIMPLE (4 HORAS / 1 MÓDULO)</span>
+              <span>SERVICIO SIMPLE (4 HORAS / 1 MÓDULO)</span>
               <span>Turno Base</span>
             </div>
             <div class="turno-body">
@@ -264,7 +293,9 @@
 
           <!-- RECURSOS LOGÍSTICOS (MÓVILES Y MOTOS) -->
           <div class="card" style="background:#f8fafc; padding:12px;">
-            <div style="font-weight:700; color:#002060; margin-bottom:8px;">🚓 Recursos Logísticos (Móviles y Motos)</div>
+            <div style="font-weight:700; color:#002060; margin-bottom:8px; display:flex; align-items:center; gap:6px;">
+              <i data-lucide="car-front" class="icon-sm"></i> Recursos Logísticos (Móviles y Motos)
+            </div>
             <div class="grid-2">
               <div class="grid-2">
                 <div class="form-group">
@@ -292,15 +323,15 @@
           <!-- DOCUMENTACIÓN ADJUNTA Y OBSERVACIONES -->
           <div class="grid-3">
             <div class="form-group">
-              <label>📄 Habilitación Municipal (Foto/PDF)</label>
+              <label>Habilitación Municipal (Foto/PDF)</label>
               <input type="file" id="file-hab" accept="image/*,.pdf" />
             </div>
             <div class="form-group">
-              <label>🧾 Comprobante de Pago (Foto/PDF)</label>
+              <label>Comprobante de Pago (Foto/PDF)</label>
               <input type="file" id="file-comp" accept="image/*,.pdf" />
             </div>
             <div class="form-group">
-              <label>📑 Contrato / Nota (Opcional)</label>
+              <label>Contrato / Nota (Opcional)</label>
               <input type="file" id="file-cont" accept="image/*,.pdf" />
             </div>
           </div>
@@ -323,120 +354,126 @@
           <div id="vista-previa-expediente" class="preview-box"></div>
 
           <button type="button" class="btn btn-success btn-block" style="padding:14px; font-size:1rem;" onclick="enviarSolicitudServicio()">
-            ✅ Confirmar y Enviar Solicitud
+            <i data-lucide="send" class="icon-sm"></i> Confirmar y Enviar Solicitud
           </button>
         </div>
       </div>
 
       <!-- ==================== TAB: MIS SERVICIOS (COLABORADOR) ==================== -->
-      <div id="tab-mis-servicios" class="tab-panel hidden">
+      <div id="tab-mis-servicios" class="tab-panel hidden anim-fade-in">
         <div class="card">
           <div class="card-title">
-            <span>📋 Servicios de mi Dependencia</span>
-            <input type="text" id="filtro-mis-servicios" placeholder="🔍 Buscar por ID, evento, organizador..." style="max-width:260px;" oninput="renderizarMisServicios()" />
+            <span><i data-lucide="folder-kanban" class="icon-md"></i> Servicios de mi Dependencia</span>
+            <input type="text" id="filtro-mis-servicios" placeholder="Buscar por ID, evento, organizador..." style="max-width:260px;" oninput="paginaMisServicios=1; renderizarMisServicios()" />
           </div>
           <div id="lista-mis-servicios"></div>
+          <div id="paginacion-mis-servicios" class="pagination-bar"></div>
         </div>
       </div>
 
-      <!-- ==================== TAB: ENLACES DE ASISTENCIA / QR ==================== -->
-      <div id="tab-enlaces" class="tab-panel hidden">
+      <!-- ==================== TAB: ENLACES DE ASISTENCIA / QR (CON SELECTOR) ==================== -->
+      <div id="tab-enlaces" class="tab-panel hidden anim-fade-in">
         <div class="card">
-          <div class="card-title">📲 Enlaces de Asistencia Digital y WhatsApp</div>
+          <div class="card-title">
+            <span><i data-lucide="qr-code" class="icon-md"></i> Generador de Enlace y QR de Asistencia</span>
+          </div>
           <p style="font-size:0.84rem; color:#475569; margin-bottom:12px;">
-            Compartí el enlace oficial con los efectivos asignados al servicio aprobado para que registren su asistencia y firma digital desde su teléfono.
+            Seleccioná el servicio aprobado del listado para generar su enlace oficial y código QR de fichaje digital.
           </p>
-          <div id="lista-enlaces-aprobados"></div>
+
+          <div class="grid-2" style="margin-bottom: 14px;">
+            <div class="form-group" style="margin:0;">
+              <label>Filtrar evento por texto o fecha</label>
+              <input type="text" id="filtro-select-enlace" placeholder="Escribí ID, evento o predio..." oninput="poblarSelectorEnlaces()" />
+            </div>
+            <div class="form-group" style="margin:0;">
+              <label>Seleccionar Servicio Aprobado *</label>
+              <select id="select-servicio-enlace" onchange="mostrarTarjetaEnlaceSeleccionado()"></select>
+            </div>
+          </div>
+
+          <div id="contenedor-enlace-seleccionado"></div>
         </div>
       </div>
 
       <!-- ==================== TAB: GESTIÓN CENTRAL (ADMIN / OBSERVADOR) ==================== -->
-      <div id="tab-admin" class="tab-panel hidden">
-        <!-- KPIs -->
+      <div id="tab-admin" class="tab-panel hidden anim-fade-in">
+        <!-- KPIs CON ANIMACIÓN -->
         <div class="kpi-grid">
           <div class="kpi-card">
-            <div class="kpi-title">Total Servicios</div>
+            <div class="kpi-title"><i data-lucide="layers" class="icon-xs"></i> Total Servicios</div>
             <div id="kpi-total" class="kpi-value">0</div>
           </div>
           <div class="kpi-card alert">
-            <div class="kpi-title">Pendientes</div>
+            <div class="kpi-title"><i data-lucide="clock" class="icon-xs icon-pulse"></i> Pendientes</div>
             <div id="kpi-pendientes" class="kpi-value">0</div>
           </div>
-          <div class="kpi-card">
-            <div class="kpi-title">Aprobados</div>
+          <div class="kpi-card success">
+            <div class="kpi-title"><i data-lucide="check-circle-2" class="icon-xs"></i> Aprobados</div>
             <div id="kpi-aprobados" class="kpi-value">0</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-title">Recaudación Aprobada</div>
+            <div class="kpi-title"><i data-lucide="banknote" class="icon-xs"></i> Recaudación</div>
             <div id="kpi-recaudacion" class="kpi-value">$0</div>
           </div>
         </div>
 
         <!-- FILTROS DE DEPENDENCIA Y ESTADO -->
         <div class="card">
-          <div class="card-title">🏛️ Panel de Control y Aprobación Central</div>
-          <div class="grid-3" style="margin-bottom:10px;">
+          <div class="card-title">
+            <span><i data-lucide="landmark" class="icon-md"></i> Panel de Control y Aprobación Central</span>
+            <span id="contador-resultados-admin" style="font-size:0.78rem; color:#64748b; font-weight:600;"></span>
+          </div>
+          <div class="grid-3" style="margin-bottom:12px;">
             <div class="form-group">
               <label>Filtrar por Dependencia</label>
-              <select id="admin-filtro-dep" onchange="renderizarPanelAdmin()">
-                <option value="TODAS">🌐 Todas las Dependencias (Vista Regional)</option>
+              <select id="admin-filtro-dep" onchange="paginaAdmin=1; renderizarPanelAdmin()">
+                <option value="TODAS">Todas las Dependencias (Vista Regional)</option>
               </select>
             </div>
             <div class="form-group">
               <label>Filtrar por Estado</label>
-              <select id="admin-filtro-estado" onchange="renderizarPanelAdmin()">
+              <select id="admin-filtro-estado" onchange="paginaAdmin=1; renderizarPanelAdmin()">
                 <option value="TODOS">Todos los Estados</option>
-                <option value="Pendiente">🟡 Solo Pendientes</option>
-                <option value="Aprobado">🟢 Solo Aprobados</option>
-                <option value="Rechazado">🔴 Solo Rechazados</option>
+                <option value="Pendiente">Pendientes de Aprobación</option>
+                <option value="Aprobado">Aprobados</option>
+                <option value="Rechazado">Rechazados</option>
               </select>
             </div>
             <div class="form-group">
               <label>Búsqueda rápida</label>
-              <input type="text" id="admin-filtro-texto" placeholder="ID, organizador, predio..." oninput="renderizarPanelAdmin()" />
+              <input type="text" id="admin-filtro-texto" placeholder="ID, organizador, predio..." oninput="paginaAdmin=1; renderizarPanelAdmin()" />
             </div>
           </div>
 
           <div id="admin-lista-servicios"></div>
+          <div id="paginacion-admin" class="pagination-bar"></div>
         </div>
       </div>
 
-      <!-- ==================== TAB: CONTROL DE ASISTENCIAS ==================== -->
-      <div id="tab-asistencias" class="tab-panel hidden">
+      <!-- ==================== TAB: CONTROL DE ASISTENCIAS (CARPETAS DESPLEGABLES) ==================== -->
+      <div id="tab-asistencias" class="tab-panel hidden anim-fade-in">
         <div class="card">
           <div class="card-title">
-            <span>👮‍♂️ Registros de Asistencia Digital</span>
-            <select id="filtro-asistencia-servicio" style="max-width:300px;" onchange="renderizarTablaAsistencias()">
-              <option value="TODOS">Todos los Servicios</option>
-            </select>
+            <span><i data-lucide="folder-check" class="icon-md"></i> Expedientes de Asistencia Digital</span>
+            <input type="text" id="filtro-carpeta-asistencia" placeholder="Buscar por ID, dependencia, evento o efectivo..." style="max-width:300px;" oninput="paginaAsistencias=1; renderizarCarpetasAsistencias()" />
           </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>ID Servicio</th>
-                  <th>Jerarquía</th>
-                  <th>Apellido y Nombre</th>
-                  <th>DNI</th>
-                  <th>Modalidad</th>
-                  <th>Fecha / Hora Fichaje</th>
-                  <th>Firma</th>
-                </tr>
-              </thead>
-              <tbody id="tbody-asistencias"></tbody>
-            </table>
-          </div>
+          <p style="font-size:0.82rem; color:#64748b; margin-bottom:12px;">
+            Hacé clic sobre cualquier expediente para desplegar la planilla completa con los efectivos fichados y descargarla en PDF.
+          </p>
+          <div id="lista-carpetas-asistencias"></div>
+          <div id="paginacion-asistencias" class="pagination-bar"></div>
         </div>
       </div>
 
       <!-- ==================== TAB: CONFIGURACIÓN Y USUARIOS (SOLO ADMIN) ==================== -->
-      <div id="tab-config" class="tab-panel hidden">
+      <div id="tab-config" class="tab-panel hidden anim-fade-in">
         <div class="grid-2">
           <!-- MODO MANTENIMIENTO Y TARIFAS -->
           <div class="card">
-            <div class="card-title">⚙️ Configuración del Sistema y Tarifas</div>
+            <div class="card-title"><i data-lucide="settings" class="icon-md"></i> Configuración del Sistema y Tarifas</div>
             <div style="background:#f8fafc; padding:12px; border-radius:8px; border:1px solid #e2e8f0; margin-bottom:14px;">
-              <div style="font-weight:700; margin-bottom:6px;">🛠️ Modo Mantenimiento</div>
+              <div style="font-weight:700; margin-bottom:6px;">Modo Mantenimiento</div>
               <p style="font-size:0.8rem; color:#64748b; margin-bottom:8px;">
                 Permanece activo incluso si cerrás sesión hasta que lo desactives manualmente.
               </p>
@@ -468,13 +505,15 @@
                   <input type="number" id="cfg-canon" step="0.01" required />
                 </div>
               </div>
-              <button type="submit" class="btn btn-success btn-block">💾 Actualizar Tarifas</button>
+              <button type="submit" class="btn btn-success btn-block">
+                <i data-lucide="save" class="icon-sm"></i> Actualizar Tarifas
+              </button>
             </form>
           </div>
 
           <!-- GESTIÓN DE USUARIOS -->
           <div class="card">
-            <div class="card-title">👥 Alta / Edición de Usuarios</div>
+            <div class="card-title"><i data-lucide="user-plus" class="icon-md"></i> Alta / Edición de Usuarios</div>
             <form onsubmit="guardarUsuario(event)">
               <div class="grid-2">
                 <div class="form-group">
@@ -487,11 +526,11 @@
                 </div>
                 <div class="form-group">
                   <label>Regional *</label>
-                  <input type="text" id="usr-regional" value="Unidad Regional Quinta" required />
+                  <input type="text" id="usr-regional" value="Regional Quinta" required />
                 </div>
                 <div class="form-group">
                   <label>Dependencia *</label>
-                  <input type="text" id="usr-dependencia" placeholder="Ej. Cría. Chamical / Cría. Olta" required />
+                  <input type="text" id="usr-dependencia" placeholder="Ej. Comisaria Olta / Chamical" required />
                 </div>
                 <div class="form-group">
                   <label>Rol *</label>
@@ -502,7 +541,9 @@
                   </select>
                 </div>
               </div>
-              <button type="submit" class="btn btn-primary btn-block">➕ Guardar Usuario (Clave prov. 1234)</button>
+              <button type="submit" class="btn btn-primary btn-block">
+                <i data-lucide="plus-circle" class="icon-sm"></i> Guardar Usuario (Clave prov. 1234)
+              </button>
             </form>
 
             <div class="table-wrap" style="margin-top:14px; max-height:260px;">
@@ -524,7 +565,7 @@
 
         <!-- AUDITORÍA -->
         <div class="card">
-          <div class="card-title">📜 Registro de Auditoría del Sistema</div>
+          <div class="card-title"><i data-lucide="history" class="icon-md"></i> Registro de Auditoría del Sistema</div>
           <div class="table-wrap" style="max-height:280px;">
             <table>
               <thead>
